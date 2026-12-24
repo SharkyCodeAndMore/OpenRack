@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="es" data-theme="vitrina">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>OpenRack</title>
+<link rel="stylesheet" href="themes.css">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<header id="bar" data-tauri-drag-region>
+  <div id="brand" data-tauri-drag-region><svg viewBox="0 0 700 560" aria-hidden="true"><path d="M60 0h118v440H60zM206 60h118v380H206zM0 468h700v58H0z"/><path d="M404 10h118v430H404z" transform="rotate(-17 522 440)"/></svg><b data-tauri-drag-region>OpenRack</b></div>
+  <label id="find"><i data-i="search"></i><input id="q" type="search" autocomplete="off" spellcheck="false"></label>
+  <div class="tools">
+    <button id="bTheme" data-i="palette" data-t="themes"></button>
+    <button id="bSet" data-i="settings" data-t="settings"></button>
+  </div>
+  <div class="win">
+    <button id="wMin" data-i="remove" data-t="minimize"></button>
+    <button id="wMax" data-i="crop_square" data-t="maximize"></button>
+    <button id="wX" data-i="close" data-t="close"></button>
+  </div>
+</header>
+<main id="main">
+  <nav id="nav"><div id="tabs" role="group"></div><div id="sort" role="group"></div></nav>
+  <div id="wall" aria-live="off"></div>
+</main>
+<section id="detail" hidden role="dialog" aria-modal="true" aria-labelledby="dName"></section>
+<div id="pop" hidden></div>
+<div id="toast" role="status"></div>
+<script src="text.js"></script>
+<script src="icons.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

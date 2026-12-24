@@ -1,0 +1,59 @@
+/* Each theme is a place: a wall, the material of the shelf, and the light on it.
+   The attribute also works on any element, which is how the theme picker draws its samples. */
+[data-theme] { color: var(--ink); }
+
+/* Glass cabinet with a cold light under each board. */
+[data-theme="vitrina"] {
+  color-scheme: dark;
+  --wall: #101113; --wall-2: #191b1e; --ink: #f4f5f5; --dim: #9a9fa5; --line: #2b2e32;
+  --panel: #1b1d20; --hover: #282b2f; --accent: #f4f5f5; --on-accent: #101113;
+  --top: #42484e; --front: #24272b; --front-ink: #c9ced3; --edge: #dfe9f0;
+  --under: linear-gradient(#cfe4f22e, #cfe4f200);
+  --case: 4px; --spine: #2a2d31; --drop: #000000a6;
+}
+/* A walnut bookcase against an olive wall. */
+[data-theme="nogal"] {
+  color-scheme: dark;
+  --wall: #2d3325; --wall-2: #353c2c; --ink: #f6efdf; --dim: #b9b89c; --line: #4a523c;
+  --panel: #262b1f; --hover: #3c4431; --accent: #f2b04c; --on-accent: #2a1a08;
+  --top: #a76b3c; --front: #6d4123; --front-ink: #f7e2c4; --edge: #c98a55;
+  --under: linear-gradient(#12160c8c, #12160c00);
+  --case: 4px; --spine: #3b2414; --drop: #0e120896;
+}
+/* White wall, white board, one red pencil. */
+[data-theme="papel"] {
+  color-scheme: light;
+  --wall: #e4e8e9; --wall-2: #edf0f1; --ink: #15191b; --dim: #59646a; --line: #c5cdd0;
+  --panel: #f8fafa; --hover: #dde3e5; --accent: #c8321e; --on-accent: #ffffff;
+  --top: #ffffff; --front: #f6f8f8; --front-ink: #2b3438; --edge: #ffffff;
+  --under: linear-gradient(#2b3b442e, #2b3b4400);
+  --case: 4px; --spine: #cfd6d9; --drop: #24323a5e;
+}
+/* The counter of an arcade: navy carpet, yellow laminate, a red button. */
+[data-theme="arcade"] {
+  color-scheme: dark;
+  --wall: #17245c; --wall-2: #1d2d70; --ink: #fff6d8; --dim: #aab6ea; --line: #33458f;
+  --panel: #111b47; --hover: #2a3b85; --accent: #ff5136; --on-accent: #1c0602;
+  --top: #ffe07a; --front: #f4bd22; --front-ink: #1a2250; --edge: #fff0b4;
+  --under: linear-gradient(#0a113580, #0a113500);
+  --case: 4px; --spine: #0d1538; --drop: #070c28a6;
+}
+/* Limestone ledges over water. */
+[data-theme="cenote"] {
+  color-scheme: dark;
+  --wall: #053b41; --wall-2: #0a4c51; --ink: #eefaf3; --dim: #92c2bd; --line: #1c6165;
+  --panel: #042e33; --hover: #0f5a5f; --accent: #7ff0cd; --on-accent: #04302c;
+  --top: #ece3c8; --front: #c9bd9a; --front-ink: #2d3527; --edge: #fbf5e1;
+  --under: linear-gradient(#01191d99, #01191d00);
+  --case: 4px; --spine: #02262a; --drop: #01181caa;
+}
+/* The four greens of a 1989 handheld. Covers get their color back when picked up. */
+[data-theme="cartucho"] {
+  color-scheme: light;
+  --wall: #a9b84a; --wall-2: #b4c256; --ink: #10300f; --dim: #2f5430; --line: #7f9440;
+  --panel: #bccb62; --hover: #97a93f; --accent: #10300f; --on-accent: #c4d36c;
+  --top: #4f7432; --front: #2c5530; --front-ink: #c4d36c; --edge: #10300f;
+  --under: none;
+  --case: 0px; --spine: #10300f; --drop: #10300f70;
+  --tint: grayscale(1) contrast(1.1) sepia(1) hue-rotate(38deg) saturate(2.1) brightness(.92);
+}

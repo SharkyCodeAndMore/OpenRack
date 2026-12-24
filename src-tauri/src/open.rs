@@ -1,0 +1,84 @@
+//! Starts games and opens folders with what the system has.
+
+use openrack_scan::Launch;
+#[cfg(windows)]
+use openrack_scan::windows;
+use std::io;
+use std::path::Path;
+
+#[cfg(windows)]
+fn shell(target: &std::ffi::OsStr, args: &[String], cwd: Option<&Path>) -> io::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL};
+    let wide = |s: &std::ffi::OsStr| s.encode_wide().chain([0]).collect::<Vec<u16>>();
+    let (file, params) = (wide(target), wide(args.join(" ").as_ref()));
+    let cwd = cwd.map(|c| wide(c.as_os_str()));
+    // ShellExecute, unlike CreateProcess, asks for permission when a game needs administrator rights.
+    let r = unsafe {
+        ShellExecuteW(std::ptr::null_mut(), std::ptr::null(), file.as_ptr(), params.as_ptr(), cwd.as_ref().map_or(std::ptr::null(), |c| c.as_ptr()), SW_SHOWNORMAL)
+    } as isize;
+    if r > 32 { Ok(()) } else { Err(io::Error::last_os_error()) }
+}
+
+#[cfg(windows)]
+fn installed(program: Option<String>) -> Option<String> {
+    program.filter(|p| Path::new(p).is_file())
+}
+
+#[cfg(windows)]
+pub fn launch(l: &Launch) -> io::Result<()> {
+    match l {
+        Launch::Uri(u) => {
+            // Asked like this, Steam and Epic stay in the background instead of opening their window.
+            if let (Some(id), Some(exe)) = (u.strip_prefix("steam://rungameid/"), installed(windows::steam_program())) {
+                return shell(exe.as_ref(), &["-silent".into(), "-applaunch".into(), id.into()], None);
+            }
+            if u.starts_with("com.epicgames.launcher://") && !u.contains('"') {
+                if let Some(exe) = installed(windows::epic_program()) {
+                    return shell(exe.as_ref(), &["-silent".into(), format!("\"{u}\"")], None);
+                }
+            }
+            shell(u.as_ref(), &[], None)
+        }
+        Launch::Exe { path, args } => shell(path.as_os_str(), args, path.parent()),
+    }
+}
+
+#[cfg(windows)]
+pub fn folder(dir: &Path) -> io::Result<()> {
+    shell(dir.as_os_str(), &[], None)
+}
+
+#[cfg(not(windows))]
+fn spawn(mut c: std::process::Command) -> io::Result<()> {
+    use std::process::Stdio;
+    let mut child = c.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn()?;
+    std::thread::spawn(move || child.wait());
+    Ok(())
+}
+
+#[cfg(not(windows))]
+pub fn launch(l: &Launch) -> io::Result<()> {
+    match l {
+        Launch::Uri(u) => {
+            let mut c = std::process::Command::new("xdg-open");
+            c.arg(u);
+            spawn(c)
+        }
+        Launch::Exe { path, args } => {
+            let mut c = std::process::Command::new(path);
+            c.args(args);
+            if let Some(d) = path.parent().filter(|d| d.is_dir()) {
+                c.current_dir(d);
+            }
+            spawn(c)
+        }
+    }
+}
+
+#[cfg(not(windows))]
+pub fn folder(dir: &Path) -> io::Result<()> {
+    let mut c = std::process::Command::new("xdg-open");
+    c.arg(dir);
+    spawn(c)
+}
