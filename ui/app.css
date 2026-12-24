@@ -36,6 +36,12 @@ svg.i { width: 20px; height: 20px; fill: currentColor; display: block; flex: non
 
 /* Filters */
 main { overflow: hidden auto; padding: 0 14px 40px 28px; scrollbar-gutter: stable; scrollbar-color: var(--line) transparent; }
+#update { display: flex; align-items: center; gap: 10px; margin: 8px 14px 4px 0; padding: 7px 7px 7px 14px; border-radius: 9px; background: var(--panel); border: 1px solid var(--line); font-weight: 600; min-height: 48px; }
+#update[hidden] { display: none; }
+#update span { flex: 1; font-variant-numeric: tabular-nums; }
+#update .now { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+#update .later { width: 32px; height: 32px; display: grid; place-items: center; border-radius: 8px; color: var(--dim); }
+#update .later:hover { background: var(--hover); color: var(--ink); }
 #nav { display: flex; justify-content: space-between; align-items: center; gap: 8px 24px; padding: 10px 0 2px; flex-wrap: wrap; }
 #tabs, #sort { display: flex; flex-wrap: wrap; gap: 2px; margin-left: -10px; }
 #nav button { padding: 6px 10px; border-radius: 7px; color: var(--dim); font-weight: 500; }

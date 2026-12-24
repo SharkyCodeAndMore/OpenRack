@@ -7,6 +7,7 @@ mod art;
 mod direct;
 mod lock;
 mod open;
+mod update;
 
 use openrack_scan::{Game, Launch};
 use serde::Deserialize;
@@ -221,7 +222,10 @@ fn main() {
         return;
     }
     use tauri_plugin_window_state::StateFlags;
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    #[cfg(windows)]
+    let builder = builder.plugin(tauri_plugin_updater::Builder::new().build()).manage(update::Found::default());
+    builder
         .plugin(tauri_plugin_single_instance::init(|app, _, _| {
             if let Some(w) = app.get_webview_window("main") {
                 let _ = w.unminimize();
@@ -238,7 +242,7 @@ fn main() {
                 let _ = w.window().show();
             }
         })
-        .invoke_handler(tauri::generate_handler![games, find_art, set_cover, launch, open_folder, load_config, save_config, has_password, check_password, change_password])
+        .invoke_handler(tauri::generate_handler![games, find_art, set_cover, launch, open_folder, load_config, save_config, has_password, check_password, change_password, update::check_update, update::install_update])
         .run(tauri::generate_context!())
         .expect("OpenRack could not start");
 }

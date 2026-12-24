@@ -8,9 +8,11 @@ const THEMES = ["vitrina", "nogal", "papel", "arcade", "cenote", "cartucho"];
 const SOURCES = ["steam", "epic", "xbox", "riot", "battlenet", "ea", "ubisoft", "gog", "rockstar", "heroic", "lutris", "other", "manual"];
 const NAMES = { steam: "Steam", epic: "Epic Games", xbox: "Xbox", riot: "Riot Games", battlenet: "Battle.net", ea: "EA", ubisoft: "Ubisoft", gog: "GOG", rockstar: "Rockstar", heroic: "Heroic", lutris: "Lutris" };
 
-let cfg = { theme: "vitrina", lang: "", sort: "launcher", size: 158, after: "minimize", motion: true, online: true, favorites: [], hidden: [], shown: [], shelves: {}, played: {}, direct: {}, directFirst: false, closeSteam: true, manual: [] };
+let cfg = { theme: "vitrina", lang: "", sort: "launcher", size: 158, after: "minimize", motion: true, online: true, updates: true, favorites: [], hidden: [], shown: [], shelves: {}, played: {}, direct: {}, directFirst: false, closeSteam: true, manual: [] };
 // Hidden games are shown only until they are hidden again or OpenRack closes, so this is not saved.
 let showHidden = false, locked = false;
+const onWindows = navigator.userAgent.includes("Windows");
+let version = "";
 let games = [], tab = "all", current = null, T = TEXT.es, lastScan = 0, scanning = null;
 
 /* Small helpers */
@@ -356,6 +358,39 @@ function editPassword() {
 // With a password, leaving the window hides them again.
 document.addEventListener("visibilitychange", () => { if (document.hidden && locked && showHidden) setShowHidden(false); });
 
+/* New versions */
+let newVersion = "", updating = false;
+/** Asks for a new version. `loud` also tells when there is none, or when it could not be asked. */
+async function checkUpdate(loud) {
+  if (updating) return;
+  try {
+    newVersion = await invoke("check_update") || "";
+    if (newVersion) updateBar(); else if (loud) toast(T.upToDate);
+  } catch (e) { console.error(e); if (loud) toast(T.checkFailed); }
+}
+function updateBar() {
+  const e = $("#update");
+  e.hidden = !newVersion;
+  if (!newVersion || updating) return;
+  e.innerHTML = `<span>${T.newVersion(newVersion)}</span><button class="btn sm now">${T.update}</button><button class="later" title="${T.later}" aria-label="${T.later}">${icon("close")}</button>`;
+  e.querySelector(".now").onclick = installUpdate;
+  e.querySelector(".later").onclick = () => { e.hidden = true; };
+}
+async function installUpdate() {
+  if (updating) return;
+  updating = true;
+  const e = $("#update");
+  e.innerHTML = `<span>${T.downloading(0)}</span>`;
+  const progress = new window.__TAURI__.core.Channel();
+  progress.onmessage = n => { if (updating) e.firstChild.textContent = n < 100 ? T.downloading(n) : T.installing; };
+  try {
+    await flush();
+    await invoke("install_update", { progress });
+  } catch (x) { console.error(x); toast(T.updateFailed); }
+  updating = false;
+  updateBar();
+}
+
 /* Popovers */
 let popFrom = null;
 function closePop() {
@@ -388,17 +423,18 @@ function settingsHtml() {
   return row(T.language, pick("lang", [["", T.system], ["es", "Español"], ["en", "English"], ["fr", "Français"]]))
     + row(T.caseSize, `<input type="range" data-k="size" min="110" max="230" step="6" value="${cfg.size}">`)
     + row(T.after, pick("after", [["minimize", T.minimizeIt], ["close", T.closeIt], ["none", T.nothing]]))
-    + (navigator.userAgent.includes("Windows") ? row(T.noLauncher, sw("directFirst"), T.noLauncherNote) + row(T.closeSteam, sw("closeSteam"), T.closeSteamNote) : "")
-    + row(T.motion, sw("motion")) + row(T.online, sw("online"), T.onlineNote) + (locked || showHidden || games.some(isHidden) ? row(T.hiddenGames, `<button class="btn sm" data-do="hidden">${showHidden ? T.hide : T.reveal}</button>`, T.hiddenNote) : "")
+    + (onWindows ? row(T.noLauncher, sw("directFirst"), T.noLauncherNote) + row(T.closeSteam, sw("closeSteam"), T.closeSteamNote) : "")
+    + row(T.motion, sw("motion")) + row(T.online, sw("online"), T.onlineNote) + (onWindows ? row(T.updates, sw("updates"), T.updatesNote(version)) : "") + (locked || showHidden || games.some(isHidden) ? row(T.hiddenGames, `<button class="btn sm" data-do="hidden">${showHidden ? T.hide : T.reveal}</button>`, T.hiddenNote) : "")
     + row(T.password, `<button class="btn sm" data-do="password">${locked ? T.change : T.set}</button>`, T.passwordNote)
-    + `<div class="acts"><button class="btn" data-do="add">${icon("add")}${T.addGame}</button><button class="btn" data-do="rescan">${icon("refresh")}${T.rescan}</button></div>`;
+    + `<div class="acts"><button class="btn" data-do="add">${icon("add")}${T.addGame}</button><button class="btn" data-do="rescan">${icon("refresh")}${T.rescan}</button>${onWindows ? `<button class="btn" data-do="update">${icon("download")}${T.checkNow}</button>` : ""}</div>`;
 }
 function changed(e) {
   const k = e.target.dataset.k;
   if (!k) return;
   cfg[k] = e.target.type === "checkbox" ? e.target.checked : k === "size" ? +e.target.value : e.target.value;
   save(); applyLook();
-  if (k === "lang") $("#pop").innerHTML = settingsHtml();
+  if (k === "lang") { $("#pop").innerHTML = settingsHtml(); if (!$("#update").hidden) updateBar(); }
+  if (k === "updates" && cfg.updates) checkUpdate();
   if (k === "online") covers();
   current ? openDetail(current, true) : render();
 }
@@ -416,6 +452,7 @@ function doIt(name) {
   if (name === "add") addGame();
   if (name === "hidden") revealHidden();
   if (name === "password") editPassword();
+  if (name === "update") { closePop(); checkUpdate(true); }
   if (name === "rescan") { closePop(); scan(true); }
 }
 
@@ -527,4 +564,6 @@ addEventListener("focus", () => { if (lastScan && Date.now() - lastScan > 15000)
   locked = await invoke("has_password").catch(() => true);
   delete cfg.noLauncher; // before 0.3.3, when going without the launcher was the default
   applyLook(); render(); await scan();
+  version = await window.__TAURI__.app?.getVersion().catch(() => "") || "";
+  if (onWindows && cfg.updates) checkUpdate();
 })();

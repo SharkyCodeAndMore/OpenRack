@@ -20,6 +20,7 @@ It also had to be small. OpenRack uses the web engine that Windows already inclu
 - **Keeps launcher windows away.** Steam and Epic start hidden, so you still have cloud saves, play time, achievements and online play.
 - **Cleans up after you.** When the game ends, OpenRack closes Steam, but only if OpenRack opened it and you are not using it.
 - **Lets you arrange the shelf.** Favorites, your own shelves and your own covers.
+- **Updates itself when you say so.** It tells you when there is a new version, and one click installs it. Updates are signed, and OpenRack refuses any that is not.
 - **Hides what you want hidden.** Games you hid in Steam stay hidden here too, and you can hide any other. A password can keep them out of sight. It does not encrypt or lock the games themselves.
 - **Changes with you.** Six themes, each one a different shelf: Showcase, Walnut, Paper, Arcade, Cenote and Cartridge.
 - **Speaks** English, Spanish and French.
@@ -30,7 +31,7 @@ It also had to be small. OpenRack uses the web engine that Windows already inclu
 
 ## Install
 
-Download `OpenRack-Setup-0.5.1.exe` from the [releases page](https://github.com/SharkyCodeAndMore/OpenRack/releases) and run it. It installs only for your user and does not need administrator rights. It is an early version, so expect rough edges.
+Download `OpenRack-Setup-0.6.0.exe` from the [releases page](https://github.com/SharkyCodeAndMore/OpenRack/releases) and run it. It installs only for your user and does not need administrator rights. It is an early version, so expect rough edges.
 
 The installer is not signed, so Windows may show a warning the first time.
 
@@ -58,7 +59,7 @@ Planned, and partly done. The code that finds games in Steam, Heroic, Lutris and
 
 ## Privacy
 
-There is no account, no tracking and no server of ours. Covers come from the files Steam already has. For the other games, OpenRack asks GOG's public games database and sends only the game's name or its id in the store. You can turn that off in Settings.
+There is no account, no tracking and no server of ours. Covers come from the files Steam already has. For the other games, OpenRack asks GOG's public games database and sends only the game's name or its id in the store. You can turn that off in Settings. To look for updates it asks GitHub for the latest version number, and sends nothing about you or your games. Both can be turned off in Settings.
 
 ## Build
 
