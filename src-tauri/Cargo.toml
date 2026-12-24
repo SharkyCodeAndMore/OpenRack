@@ -1,6 +1,6 @@
 [package]
 name = "openrack"
-version = "0.7.0"
+version = "0.8.0"
 edition = "2021"
 license = "MIT"
 description = "One light shelf for the games of every launcher"
@@ -21,6 +21,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 ureq = "3"
 flate2 = "1"
+imagesize = "0.14"
 zip = { version = "9", default-features = false, features = ["deflate-flate2"] }
 argon2 = { version = "0.5", features = ["std"] }
 

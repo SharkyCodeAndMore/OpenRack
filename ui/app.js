@@ -9,7 +9,7 @@ const SOURCES = ["steam", "epic", "xbox", "riot", "battlenet", "ea", "ubisoft", 
 const NAMES = { steam: "Steam", epic: "Epic Games", xbox: "Xbox", riot: "Riot Games", battlenet: "Battle.net", ea: "EA", ubisoft: "Ubisoft", gog: "GOG", rockstar: "Rockstar", heroic: "Heroic", lutris: "Lutris" };
 
 // Themes added by the person, and the one shared by the three apps, if any.
-let installed = [], shared = null;
+let installed = [], shared = null, mine = {}, keeping = 0;
 let cfg = { theme: "vitrina", lang: "", sort: "launcher", size: 158, after: "minimize", motion: true, online: true, updates: true, favorites: [], hidden: [], shown: [], shelves: {}, played: {}, direct: {}, directFirst: false, closeSteam: true, manual: [] };
 // Hidden games are shown only until they are hidden again or OpenRack closes, so this is not saved.
 let showHidden = false, locked = false;
@@ -60,14 +60,99 @@ const themeNow = () => known(shared) ? shared : known(cfg.theme) ? cfg.theme : "
 async function loadThemes() {
   const r = await invoke("themes").catch(e => console.error(e));
   installed = r?.installed || []; shared = r?.active || null;
+  if (!keeping) mine = r?.mine || {}; // what is being changed here is newer
   $("#installed").textContent = installed.map(themeCss).join("\n");
+}
+/* Pictures behind the shelf: the person's own, or the ones of the theme */
+const drawn = {};
+/** Draws what the theme and the person ask for. A picture is only read again when it is another one. */
+async function paintScene() {
+  const id = themeNow(), t = installed.find(t => t.id === id);
+  await Promise.all(["background", "character"].map(async slot => {
+    const own = mine[slot], conf = own || t?.images?.[slot], e = $("#" + slot);
+    const key = conf ? (own ? "" : JSON.stringify(t)) + conf.file : "";
+    if (drawn[slot] !== key) {
+      drawn[slot] = key;
+      let url = "";
+      if (conf) try {
+        const bytes = await invoke("picture", { theme: own ? null : id, slot });
+        if (drawn[slot] !== key) return;
+        url = URL.createObjectURL(new Blob([bytes]));
+        e.src = url; await e.decode();
+      } catch (x) { console.error(x); URL.revokeObjectURL(url); url = ""; }
+      if (drawn[slot] !== key) return URL.revokeObjectURL(url);
+      if (e.dataset.url) URL.revokeObjectURL(e.dataset.url);
+      e.dataset.url = url; e.hidden = !url;
+      if (!url) e.removeAttribute("src");
+    }
+    if (conf) Object.assign(e.dataset, { side: conf.side || "right", size: conf.size ?? .8 });
+    if (slot === "background") {
+      e.style.setProperty("--blur", conf?.blur ?? 0);
+      root.classList.toggle("pictured", !!conf && !e.hidden);
+      $("#scene").style.setProperty("--dimmed", conf && !e.hidden ? conf.dim ?? .6 : 0);
+    } else e.style.opacity = conf?.opacity ?? 1;
+  }));
+  placeCharacter();
+}
+/** Its height comes from the size, and the shelf leaves it that width. In a narrow window it is not shown. */
+function placeCharacter() {
+  const e = $("#character"), there = !!e.dataset.url && innerWidth >= 860;
+  e.hidden = !there;
+  let room = 0;
+  if (there) {
+    let h = (innerHeight - 52) * e.dataset.size, w = h * e.naturalWidth / e.naturalHeight;
+    const most = innerWidth * .34;
+    if (w > most) { h *= most / w; w = most; }
+    e.style.width = w + "px"; e.style.height = h + "px";
+    e.style.left = e.dataset.side === "left" ? "0" : "auto"; e.style.right = e.dataset.side === "left" ? "auto" : "14px";
+    room = Math.round(w);
+  }
+  root.style.setProperty("--room-l", (e.dataset.side === "left" ? room : 0) + "px");
+  root.style.setProperty("--room-r", (e.dataset.side === "left" ? 0 : room) + "px");
+}
+/** Saves the person's pictures. Sliders call it many times, so those wait a little. */
+function keepMine(wait) {
+  clearTimeout(keeping);
+  keeping = setTimeout(keepNow, wait);
+}
+async function keepNow() {
+  clearTimeout(keeping);
+  const now = keeping = -1 - performance.now();
+  try { await invoke("set_mine", { images: mine }); } catch (e) { console.error(e); toast(T.pictureFailed); }
+  if (keeping === now) keeping = 0;
+}
+/** Makes the picture smaller before saving it: large ones would make OpenRack slow. */
+async function choosePicture(slot) {
+  const path = await dialog.open({ filters: [{ name: T.pictures, extensions: ["png", "jpg", "jpeg", "webp"] }] });
+  if (!path) return;
+  try {
+    const all = await createImageBitmap(new Blob([await invoke("pick_picture", { path })]));
+    const most = slot === "background" ? 2560 : 1600, k = Math.min(1, most / Math.max(all.width, all.height));
+    const c = new OffscreenCanvas(Math.max(1, Math.round(all.width * k)), Math.max(1, Math.round(all.height * k))), d = c.getContext("2d");
+    d.imageSmoothingQuality = "high"; d.drawImage(all, 0, 0, c.width, c.height); all.close();
+    const small = await c.convertToBlob({ type: "image/webp", quality: .88 });
+    const file = await invoke("save_picture", new Uint8Array(await small.arrayBuffer()), { headers: { slot } });
+    mine = { ...mine, [slot]: { ...(slot === "background" ? { dim: .6, blur: 0 } : { side: "right", size: .8, opacity: 1 }), ...mine[slot], file } };
+  } catch (e) { console.error(e); return toast(T.badCover); }
+  // Saved first: the picture is read from what is saved.
+  await keepNow(); await paintScene(); repaintThemes();
+}
+function dropPicture(slot) {
+  mine = { ...mine }; delete mine[slot];
+  keepNow(); paintScene(); repaintThemes();
+}
+function repaintThemes() {
+  const p = $("#pop");
+  if (p.hidden || p.className !== "themes") return;
+  const y = p.scrollTop; p.innerHTML = themesHtml(); p.scrollTop = y;
 }
 /** Another app, or the person, changed the shared folder. */
 async function themesChanged() {
   await loadThemes();
   if (root.dataset.theme !== themeNow()) await transition(() => { root.dataset.theme = themeNow(); });
-  const p = $("#pop");
-  if (!p.hidden && p.className === "themes") p.innerHTML = themesHtml();
+  await paintScene();
+  // Not while a slider is being dragged.
+  if (!document.activeElement?.matches("#pop input[type=range]")) repaintThemes();
 }
 function applyLook() {
   const system = matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -93,6 +178,7 @@ async function setTheme(name, e, x, y) {
     root.dataset.theme = name;
     document.querySelectorAll(".world").forEach(w => w.setAttribute("aria-pressed", w.dataset.theme === name));
   });
+  paintScene();
   root.classList.remove("theming");
 }
 
@@ -438,8 +524,16 @@ function themes(e) {
 function themesHtml() {
   const all = [...THEMES.map(id => [id, T[id]]), ...installed.map(t => [t.id, t.name[root.lang] || t.name.en])];
   return all.map(([id, name]) => `<button class="world" data-theme="${id}" title="${esc(name)}" aria-pressed="${id === root.dataset.theme}"><div><i></i><i></i><i></i></div><span>${esc(name)}</span></button>`).join("")
-    + `<div class="more"><label class="opt"><span>${T.sameTheme}<small>${T.sameThemeNote}</small></span><input type="checkbox" class="sw" data-share${shared ? " checked" : ""}></label>
+    + `<div class="more">${slotHtml("background")}${slotHtml("character")}<label class="opt"><span>${T.sameTheme}<small>${T.sameThemeNote}</small></span><input type="checkbox" class="sw" data-share${shared ? " checked" : ""}></label>
       <div class="acts"><button class="btn sm" data-do="theme">${icon("add")}${T.installTheme}</button><button class="btn sm" data-do="themes">${icon("folder_open")}${T.themeFolder}</button></div></div>`;
+}
+/** The space for a picture, and its controls once there is one. */
+function slotHtml(slot) {
+  const m = mine[slot], bg = slot === "background";
+  const slide = (k, t, min, max, step) => `<label class="opt"><span>${t}</span><input type="range" data-mine="${slot}.${k}" min="${min}" max="${max}" step="${step}" value="${m[k]}"></label>`;
+  return `<div class="slot"><div class="opt"><span>${bg ? T.background : T.character}<small>${bg ? T.backgroundNote : T.characterNote}</small></span><span class="pair"><button class="btn sm" data-pick="${slot}">${m ? T.change : T.choose}</button>${m ? `<button class="btn sm" data-drop="${slot}">${T.takeOff}</button>` : ""}</span></div>`
+    + (!m ? "" : bg ? slide("dim", T.dim, 0, 1, .05) + slide("blur", T.blur, 0, 40, 1)
+      : slide("size", T.size, .3, 1, .05) + slide("opacity", T.opacity, .1, 1, .05) + `<div class="opt"><span>${T.side}</span><button class="btn sm" data-side>${m.side === "left" ? T.left : T.right}</button></div>`) + "</div>";
 }
 /** Turning it off gives each app its own theme back. */
 async function shareTheme(on) {
@@ -511,7 +605,20 @@ $("#bTheme").onclick = themes;
 $("#bSet").onclick = e => under(e.currentTarget, "set", settingsHtml());
 $("#pop").addEventListener("input", changed);
 $("#pop").addEventListener("change", e => { if ("share" in e.target.dataset) shareTheme(e.target.checked); });
-$("#pop").addEventListener("click", e => { const w = e.target.closest(".world"); if (w) setTheme(w.dataset.theme, w, e.clientX, e.clientY); });
+$("#pop").addEventListener("input", e => {
+  const [slot, k] = (e.target.dataset.mine || "").split(".");
+  if (!mine[slot]) return;
+  mine = { ...mine, [slot]: { ...mine[slot], [k]: +e.target.value } };
+  paintScene(); keepMine(300);
+});
+$("#pop").addEventListener("click", e => {
+  const b = e.target.closest("button"), d = b?.dataset;
+  if (!b) return;
+  if (b.matches(".world")) setTheme(d.theme, b, e.clientX, e.clientY);
+  if (d.pick) choosePicture(d.pick);
+  if (d.drop) dropPicture(d.drop);
+  if ("side" in d) { mine = { ...mine, character: { ...mine.character, side: mine.character.side === "left" ? "right" : "left" } }; keepNow(); paintScene(); repaintThemes(); }
+});
 $("#q").oninput = () => current ? closeDetail() : render();
 $("#nav").onclick = e => {
   const b = e.target.closest("button");
@@ -602,7 +709,7 @@ function move(key) {
   to.scrollIntoView({ block: "nearest", behavior: root.classList.contains("still") ? "auto" : "smooth" });
 }
 let resizing;
-addEventListener("resize", () => { closePop(); clearTimeout(resizing); resizing = setTimeout(() => current || render(), 120); });
+addEventListener("resize", () => { closePop(); placeCharacter(); clearTimeout(resizing); resizing = setTimeout(() => current || render(), 120); });
 // Coming back from installing something: look again, at most once every 15 seconds.
 addEventListener("focus", () => { if (lastScan && Date.now() - lastScan > 15000) scan(); });
 
@@ -611,6 +718,7 @@ addEventListener("focus", () => { if (lastScan && Date.now() - lastScan > 15000)
   delete cfg.showHidden;
   [locked] = await Promise.all([invoke("has_password").catch(() => true), loadThemes()]);
   window.__TAURI__.event?.listen("themes", themesChanged);
+  paintScene();
   delete cfg.noLauncher; // before 0.3.3, when going without the launcher was the default
   applyLook(); render(); await scan();
   version = await window.__TAURI__.app?.getVersion().catch(() => "") || "";

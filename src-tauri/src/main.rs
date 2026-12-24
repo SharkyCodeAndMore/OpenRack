@@ -247,7 +247,7 @@ fn main() {
                 let _ = w.window().show();
             }
         })
-        .invoke_handler(tauri::generate_handler![games, find_art, set_cover, launch, open_folder, load_config, save_config, has_password, check_password, change_password, themes::themes, themes::install_theme, themes::share_theme, themes::open_themes, update::check_update, update::install_update])
+        .invoke_handler(tauri::generate_handler![games, find_art, set_cover, launch, open_folder, load_config, save_config, has_password, check_password, change_password, themes::themes, themes::install_theme, themes::share_theme, themes::open_themes, themes::picture, themes::pick_picture, themes::save_picture, themes::set_mine, update::check_update, update::install_update])
         .run(tauri::generate_context!())
         .expect("OpenRack could not start");
 }

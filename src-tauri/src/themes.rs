@@ -8,6 +8,7 @@ use std::collections::{BTreeMap, HashSet};
 use std::io::{Cursor, Read, Seek};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
+use tauri::ipc::{InvokeBody, Request, Response};
 use tauri::{AppHandle, Emitter};
 
 /// They come with every app, so a file cannot take their place.
@@ -19,6 +20,9 @@ const MAX_IMAGE: u64 = 16 << 20;
 const MAX_JSON: u64 = 64 << 10;
 const MAX_ENTRIES: usize = 32;
 const MAX_THEMES: usize = 200;
+/// Pixels per side, for the pictures of a theme and for one that is about to be made smaller.
+const MAX_SIDE: usize = 4096;
+const MAX_PICKED: usize = 16384;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(try_from = "String")]
@@ -91,6 +95,80 @@ struct Apps {
     openrack: Option<Shelf>,
 }
 
+/// Pictures of a theme, or the ones that the person puts over any theme.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Images {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    background: Option<Background>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    character: Option<Character>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    notice: Option<Notice>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+struct Background {
+    file: String,
+    #[serde(default = "dim")]
+    dim: f32,
+    #[serde(default)]
+    blur: f32,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+struct Character {
+    file: String,
+    #[serde(default)]
+    side: Side,
+    #[serde(default = "size")]
+    size: f32,
+    #[serde(default = "one")]
+    opacity: f32,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+struct Notice {
+    file: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Side {
+    Left,
+    #[default]
+    Right,
+}
+
+fn dim() -> f32 {
+    0.6
+}
+fn size() -> f32 {
+    0.8
+}
+fn one() -> f32 {
+    1.
+}
+
+impl Images {
+    fn file(&self, slot: &str) -> Option<&str> {
+        match slot {
+            "background" => self.background.as_ref().map(|b| b.file.as_str()),
+            "character" => self.character.as_ref().map(|c| c.file.as_str()),
+            "notice" => self.notice.as_ref().map(|n| n.file.as_str()),
+            _ => None,
+        }
+    }
+    fn files(&self) -> impl Iterator<Item = &str> {
+        ["background", "character", "notice"].into_iter().filter_map(|s| self.file(s))
+    }
+    fn check(&self, folder: &str) -> bool {
+        self.files().all(|f| valid_picture(f, folder))
+            && self.background.as_ref().is_none_or(|b| within(b.dim, 0., 1.) && within(b.blur, 0., 40.))
+            && self.character.as_ref().is_none_or(|c| within(c.size, 0.3, 1.) && within(c.opacity, 0.1, 1.))
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Theme {
     id: String,
@@ -101,6 +179,8 @@ pub struct Theme {
     version: String,
     scheme: Scheme,
     colors: Colors,
+    #[serde(default)]
+    images: Images,
     #[serde(default)]
     apps: Apps,
 }
@@ -138,10 +218,15 @@ fn valid_text(s: &str, max: usize) -> bool {
 }
 
 fn valid_entry(name: &str) -> bool {
-    if matches!(name, "theme.json" | "images/") {
-        return true;
-    }
-    let Some((stem, ext)) = name.strip_prefix("images/").and_then(|n| n.rsplit_once('.')) else { return false };
+    matches!(name, "theme.json" | "images/") || valid_picture(name, "images/")
+}
+
+fn within(v: f32, min: f32, max: f32) -> bool {
+    v >= min && v <= max
+}
+
+fn valid_picture(name: &str, folder: &str) -> bool {
+    let Some((stem, ext)) = name.strip_prefix(folder).and_then(|n| n.rsplit_once('.')) else { return false };
     (1..=64).contains(&stem.len())
         && stem.bytes().all(|b| matches!(b, b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_'))
         && matches!(ext, "png" | "jpg" | "jpeg" | "webp")
@@ -149,7 +234,6 @@ fn valid_entry(name: &str) -> bool {
 
 impl Theme {
     fn check(&self) -> bool {
-        let within = |v: f32, min: f32, max: f32| v >= min && v <= max;
         let shelf = self.apps.openrack.as_ref().is_none_or(|s| {
             s.case_radius.is_none_or(|r| within(r, 0., 16.))
                 && s.cover_filter.as_ref().is_none_or(|f| {
@@ -163,8 +247,23 @@ impl Theme {
             && self.name.iter().all(|(k, n)| valid_text(k, 16) && valid_text(n, 40))
             && valid_text(&self.author, 80)
             && valid_text(&self.version, 20)
+            && self.images.check("images/")
             && shelf
     }
+}
+
+/// A picture that is really a PNG, JPEG or WebP, and not too large to draw.
+fn real_picture(bytes: &[u8], side: usize) -> bool {
+    use imagesize::ImageType::{Jpeg, Png, Webp};
+    matches!(imagesize::image_type(bytes), Ok(Jpeg | Png | Webp))
+        && imagesize::blob_size(bytes).is_ok_and(|s| (1..=side).contains(&s.width) && (1..=side).contains(&s.height))
+}
+
+fn read_limited(source: impl Read, max: u64) -> Result<Vec<u8>, Bad> {
+    let mut out = Vec::new();
+    // One byte over the limit is enough to know, whatever size the file says it has.
+    source.take(max + 1).read_to_end(&mut out).map_err(|_| Bad::Invalid)?;
+    if out.len() as u64 > max { Err(Bad::Invalid) } else { Ok(out) }
 }
 
 fn read(source: impl Read + Seek) -> Result<Theme, Bad> {
@@ -181,12 +280,7 @@ fn read(source: impl Read + Seek) -> Result<Theme, Bad> {
             return Err(Bad::Invalid);
         }
     }
-    let mut text = Vec::new();
-    // One byte over the limit is enough to know, whatever size the file says it has.
-    zip.by_name("theme.json").map_err(bad)?.take(MAX_JSON + 1).read_to_end(&mut text).map_err(|_| Bad::Invalid)?;
-    if text.len() as u64 > MAX_JSON {
-        return Err(Bad::Invalid);
-    }
+    let text = read_limited(zip.by_name("theme.json").map_err(bad)?, MAX_JSON)?;
     let text = text.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&text);
     let json: serde_json::Value = serde_json::from_slice(text).map_err(|_| Bad::Invalid)?;
     match json["format"].as_u64() {
@@ -195,7 +289,8 @@ fn read(source: impl Read + Seek) -> Result<Theme, Bad> {
         _ => return Err(Bad::Invalid),
     }
     let theme: Theme = serde_json::from_value(json).map_err(|_| Bad::Invalid)?;
-    if theme.check() { Ok(theme) } else { Err(Bad::Invalid) }
+    let there = theme.images.files().all(|f| zip.index_for_name(f).is_some());
+    if theme.check() && there { Ok(theme) } else { Err(Bad::Invalid) }
 }
 
 /// The folder that the three apps share.
@@ -280,10 +375,69 @@ fn share(dir: &Path, id: Option<&str>) -> Result<(), Bad> {
     }
 }
 
+/// One picture of an installed theme.
+fn theme_picture(dir: &Path, id: &str, slot: &str) -> Result<Vec<u8>, Bad> {
+    if !valid_id(id) {
+        return Err(Bad::Invalid);
+    }
+    let bytes = read_limited(std::fs::File::open(dir.join(format!("{id}.{EXT}"))).map_err(|_| Bad::Io)?, MAX_FILE)?;
+    let theme = read(Cursor::new(&bytes))?;
+    let mut zip = zip::ZipArchive::new(Cursor::new(&bytes)).map_err(|_| Bad::Invalid)?;
+    let picture = read_limited(zip.by_name(theme.images.file(slot).ok_or(Bad::Invalid)?).map_err(|_| Bad::Invalid)?, MAX_IMAGE)?;
+    if real_picture(&picture, MAX_SIDE) { Ok(picture) } else { Err(Bad::Invalid) }
+}
+
+/// The person's own pictures: mine.json, and the files in mine/. They go over any theme.
+fn mine(dir: &Path) -> Images {
+    let read = || -> Option<Images> {
+        let text = read_limited(std::fs::File::open(dir.join("mine.json")).ok()?, MAX_JSON).ok()?;
+        let v: serde_json::Value = serde_json::from_slice(text.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&text)).ok()?;
+        serde_json::from_value(v["images"].clone()).ok()
+    };
+    read().filter(|i| i.check("mine/")).unwrap_or_default()
+}
+
+fn mine_picture(dir: &Path, slot: &str) -> Result<Vec<u8>, Bad> {
+    let images = mine(dir);
+    let file = std::fs::File::open(dir.join(images.file(slot).ok_or(Bad::Invalid)?)).map_err(|_| Bad::Io)?;
+    let picture = read_limited(file, MAX_IMAGE)?;
+    if real_picture(&picture, MAX_SIDE) { Ok(picture) } else { Err(Bad::Invalid) }
+}
+
+/// Saves a picture and returns its name, to be used in mine.json. A new name each time, so nobody reads half of it.
+fn save(dir: &Path, slot: &str, bytes: &[u8]) -> Result<String, Bad> {
+    if !matches!(slot, "background" | "character" | "notice") || bytes.len() as u64 > MAX_IMAGE || !real_picture(bytes, MAX_SIDE) {
+        return Err(Bad::Invalid);
+    }
+    let ext = match imagesize::image_type(bytes) {
+        Ok(imagesize::ImageType::Png) => "png",
+        Ok(imagesize::ImageType::Jpeg) => "jpg",
+        _ => "webp",
+    };
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis());
+    let name = format!("{slot}-{now}.{ext}");
+    write(&dir.join("mine"), &name, bytes)?;
+    Ok(format!("mine/{name}"))
+}
+
+fn keep(dir: &Path, images: &Images) -> Result<(), Bad> {
+    if !images.check("mine/") || !images.files().all(|f| dir.join(f).is_file()) {
+        return Err(Bad::Invalid);
+    }
+    let old = mine(dir);
+    write(dir, "mine.json", serde_json::json!({ "format": FORMAT, "images": images }).to_string().as_bytes())?;
+    // The copies that were replaced or taken off. The person's original file is somewhere else.
+    for f in old.files().filter(|f| !images.files().any(|n| n == *f)) {
+        let _ = std::fs::remove_file(dir.join(f));
+    }
+    Ok(())
+}
+
 #[derive(Serialize)]
 pub struct Themes {
     installed: Vec<Theme>,
     active: Option<String>,
+    mine: Images,
 }
 
 type Res<T> = Result<T, String>;
@@ -294,7 +448,37 @@ fn dir() -> Res<PathBuf> {
 #[tauri::command(async)]
 pub fn themes() -> Res<Themes> {
     let d = dir()?;
-    Ok(Themes { installed: installed(&d), active: active(&d) })
+    Ok(Themes { installed: installed(&d), active: active(&d), mine: mine(&d) })
+}
+
+/// The bytes of a picture: of a theme, or the person's own when there is no theme.
+#[tauri::command(async)]
+pub fn picture(theme: Option<String>, slot: String) -> Res<Response> {
+    let d = dir()?;
+    let p = theme.map_or_else(|| mine_picture(&d, &slot), |id| theme_picture(&d, &id, &slot));
+    p.map(Response::new).map_err(|e| e.to_string())
+}
+
+/// Reads the picture that the person picked. The window makes it smaller and sends it to `save_picture`.
+#[tauri::command(async)]
+pub fn pick_picture(path: PathBuf) -> Res<Response> {
+    let read = || -> Result<Vec<u8>, Bad> {
+        let bytes = read_limited(std::fs::File::open(&path).map_err(|_| Bad::Io)?, 2 * MAX_FILE)?;
+        if real_picture(&bytes, MAX_PICKED) { Ok(bytes) } else { Err(Bad::Invalid) }
+    };
+    read().map(Response::new).map_err(|e| e.to_string())
+}
+
+#[tauri::command(async)]
+pub fn save_picture(request: Request<'_>) -> Res<String> {
+    let slot = request.headers().get("slot").and_then(|s| s.to_str().ok()).unwrap_or_default();
+    let InvokeBody::Raw(bytes) = request.body() else { return Err(Bad::Invalid.to_string()) };
+    save(&dir()?, slot, bytes).map_err(|e| e.to_string())
+}
+
+#[tauri::command(async)]
+pub fn set_mine(images: Images) -> Res<()> {
+    keep(&dir()?, &images).map_err(|e| e.to_string())
 }
 
 #[tauri::command(async)]
@@ -318,7 +502,7 @@ pub fn open_themes() -> Res<()> {
 pub fn watch(app: AppHandle) {
     let Some(d) = folder() else { return };
     let state = move || -> Vec<_> {
-        files(&d).into_iter().chain([d.join("active.json")]).filter_map(|p| {
+        files(&d).into_iter().chain([d.join("active.json"), d.join("mine.json")]).filter_map(|p| {
             let m = std::fs::metadata(&p).ok()?;
             Some((p, m.modified().ok()?, m.len()))
         }).collect()
@@ -366,7 +550,7 @@ mod tests {
         let t = json(GOOD).unwrap();
         assert_eq!((t.id.as_str(), t.colors.text.0.as_str(), t.colors.line.0.as_str()), ("luna", "#f4f5f5", "#2b2e3280"));
         // What a later version adds is ignored.
-        assert!(json(&GOOD.replace("\"scheme\"", "\"images\":{\"background\":\"images/a.png\"},\"scheme\"")).is_ok());
+        assert!(json(&GOOD.replace("\"scheme\"", "\"sounds\":{\"open\":\"a\"},\"scheme\"")).is_ok());
         assert!(json(&format!("\u{feff}{GOOD}")).is_ok());
         assert!(read(Cursor::new(pack(&[("theme.json", GOOD.as_bytes()), ("images/fondo_1.webp", b"x")]))).is_ok());
     }
@@ -435,6 +619,59 @@ mod tests {
         assert!(!std::fs::read_dir(&to).unwrap().any(|e| e.unwrap().path().extension().is_some_and(|x| x == "tmp")));
         let _ = std::fs::remove_dir_all(from);
         let _ = std::fs::remove_dir_all(to.parent().unwrap());
+    }
+
+    /// The smallest header that says "PNG of this size".
+    fn png(w: u32, h: u32) -> Vec<u8> {
+        let mut b = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR".to_vec();
+        b.extend(w.to_be_bytes());
+        b.extend(h.to_be_bytes());
+        b.extend([8, 6, 0, 0, 0, 0, 0, 0, 0]);
+        b
+    }
+
+    #[test]
+    fn pictures_of_a_theme() {
+        let d = temp("pics");
+        let with = |images: &str| GOOD.replace("\"scheme\"", &format!("\"images\":{images},\"scheme\""));
+        let put = |images: &str, picture: &[u8]| {
+            std::fs::write(d.join("luna.opentheme"), pack(&[("theme.json", with(images).as_bytes()), ("images/a.png", picture)])).unwrap();
+        };
+        put(r#"{"background":{"file":"images/a.png","dim":0.3},"character":{"file":"images/a.png","side":"left"}}"#, &png(800, 600));
+        let t = &installed(&d)[0];
+        assert_eq!((t.images.background.as_ref().unwrap().dim, &t.images.character.as_ref().unwrap().side), (0.3, &Side::Left));
+        assert_eq!(theme_picture(&d, "luna", "background").unwrap(), png(800, 600));
+        assert!(theme_picture(&d, "luna", "notice").is_err() && theme_picture(&d, "../luna", "background").is_err());
+        for picture in [&b"MZ not a picture"[..], b"<svg xmlns='http://www.w3.org/2000/svg'/>", b"GIF89a\x01\0\x01\0", &png(30_000, 30_000), &png(0, 5)] {
+            put(r#"{"background":{"file":"images/a.png"}}"#, picture);
+            assert_eq!(theme_picture(&d, "luna", "background"), Err(Bad::Invalid));
+        }
+        for bad in [r#"{"background":{"file":"images/no.png"}}"#, r#"{"background":{"file":"../a.png"}}"#, r#"{"background":{"file":"theme.json"}}"#, r#"{"background":{"file":"images/a.png","dim":7}}"#, r#"{"character":{"file":"images/a.png","size":9}}"#, r#"{"character":{"file":"images/a.png","side":"up"}}"#] {
+            put(bad, &png(8, 8));
+            assert!(installed(&d).is_empty(), "{bad}");
+        }
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn pictures_of_the_person() {
+        let d = temp("mine");
+        assert_eq!(mine(&d), Images::default());
+        let of = |file: &str| Images { background: Some(Background { file: file.into(), dim: 0.5, blur: 0. }), ..Default::default() };
+        let one = save(&d, "background", &png(100, 50)).unwrap();
+        keep(&d, &of(&one)).unwrap();
+        assert_eq!(mine(&d), of(&one));
+        assert_eq!(mine_picture(&d, "background").unwrap(), png(100, 50));
+        std::thread::sleep(Duration::from_millis(5));
+        let two = save(&d, "background", &png(200, 50)).unwrap();
+        keep(&d, &of(&two)).unwrap();
+        assert!(!d.join(&one).exists() && d.join(&two).exists());
+        assert_eq!(keep(&d, &of("mine/../../x.png")), Err(Bad::Invalid));
+        assert_eq!(keep(&d, &of("mine/gone.png")), Err(Bad::Invalid));
+        assert!(save(&d, "../x", &png(5, 5)).is_err() && save(&d, "background", b"text").is_err());
+        std::fs::write(d.join("mine.json"), r#"{"format":1,"images":{"background":{"file":"C:/x.png"}}}"#).unwrap();
+        assert_eq!(mine(&d), Images::default());
+        let _ = std::fs::remove_dir_all(d);
     }
 
     #[test]

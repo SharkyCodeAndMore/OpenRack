@@ -35,7 +35,19 @@ svg.i { width: 20px; height: 20px; fill: currentColor; display: block; flex: non
 #wX:hover { background: #c42b1c; color: #fff; }
 
 /* Filters */
-main { overflow: hidden auto; padding: 0 14px 40px 28px; scrollbar-gutter: stable; scrollbar-color: var(--line) transparent; }
+main { overflow: hidden auto; padding: 0 calc(14px + var(--room-r, 0px)) 40px calc(28px + var(--room-l, 0px)); scrollbar-gutter: stable; scrollbar-color: var(--line) transparent; }
+/* The person's pictures, behind everything. The character has its own room, so the cases do not cover it. */
+#scene { position: fixed; inset: 0; z-index: -1; overflow: hidden; pointer-events: none; }
+#scene img { position: absolute; }
+#background { --m: calc(var(--blur, 0) * -2px); inset: var(--m); width: calc(100% - 2 * var(--m)); height: calc(100% - 2 * var(--m)); object-fit: cover; filter: blur(calc(var(--blur, 0) * 1px)); }
+#scene::after { content: ""; position: absolute; inset: 0; background: var(--wall); opacity: var(--dimmed, 0); }
+/* Over a picture, the text keeps a bit of the wall behind it, however little of it is covered. */
+.pictured #scene::before { content: ""; position: absolute; z-index: 1; inset: 0 0 auto; height: 150px; background: linear-gradient(var(--wall) 30%, transparent); opacity: .88; }
+.pictured #nav button, .pictured .shelf h2 small, .pictured .tools button, .pictured .win button { color: var(--ink); }
+.pictured .shelf h2, .pictured #nav button { text-shadow: 0 0 3px var(--wall), 0 0 10px var(--wall), 0 0 18px var(--wall); }
+#character { z-index: 2; bottom: 0; object-fit: contain; object-position: 50% 100%; }
+:root:not(.still) #scene img { animation: appear .5s var(--out); }
+@keyframes appear { from { opacity: 0; } }
 #update { display: flex; align-items: center; gap: 10px; margin: 8px 14px 4px 0; padding: 7px 7px 7px 14px; border-radius: 9px; background: var(--panel); border: 1px solid var(--line); font-weight: 600; min-height: 48px; }
 #update[hidden] { display: none; }
 #update span { flex: 1; font-variant-numeric: tabular-nums; }
@@ -145,6 +157,8 @@ main { overflow: hidden auto; padding: 0 14px 40px 28px; scrollbar-gutter: stabl
 .world i:nth-child(2) { height: 40px; background: var(--accent); } .world i:nth-child(3) { height: 30px; background: var(--dim); }
 .world span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .more { grid-column: 1 / -1; padding: 0 8px 6px; } .more .acts { padding-top: 12px; } .more .opt { border: 0; }
+.slot { padding: 4px 0 10px; border-bottom: 1px solid var(--line); } .slot .opt { border: 0; min-height: 44px; } .slot .opt + .opt { min-height: 34px; color: var(--dim); }
+.slot .pair { display: flex; gap: 6px; }
 .world:hover i:nth-child(2) { transform: translateY(-6px) rotate(-6deg); }
 .world span { display: block; border-top: 5px solid var(--top); background: var(--front); color: var(--front-ink); padding: 5px 12px 7px; font-weight: 650; font-size: 13px; }
 #pop.set { width: 380px; padding: 8px 18px 16px; }

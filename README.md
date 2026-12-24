@@ -20,7 +20,8 @@ It also had to be small. OpenRack uses the web engine that Windows already inclu
 - **Keeps launcher windows away.** Steam and Epic start hidden, so you still have cloud saves, play time, achievements and online play.
 - **Cleans up after you.** When the game ends, OpenRack closes Steam, but only if OpenRack opened it and you are not using it.
 - **Lets you arrange the shelf.** Favorites, your own shelves and your own covers.
-- **Takes more themes.** Install a `.opentheme` file, or [make your own](docs/themes.md). A theme is only colors, never code, and the same file is meant to work in OpenCapture and OpenClips too.
+- **Makes room for your pictures.** Put your own background behind the shelf, and a character next to it, over any theme.
+- **Takes more themes.** Install a `.opentheme` file, or [make your own](docs/themes.md). A theme is only colors and pictures, never code, and the same file is meant to work in OpenCapture and OpenClips too.
 - **Updates itself when you say so.** It tells you when there is a new version, and one click installs it. Updates are signed, and OpenRack refuses any that is not.
 - **Hides what you want hidden.** Games you hid in Steam stay hidden here too, and you can hide any other. A password can keep them out of sight. It does not encrypt or lock the games themselves.
 - **Changes with you.** Six themes, each one a different shelf: Showcase, Walnut, Paper, Arcade, Cenote and Cartridge.
@@ -32,7 +33,7 @@ It also had to be small. OpenRack uses the web engine that Windows already inclu
 
 ## Install
 
-Download `OpenRack-Setup-0.7.0.exe` from the [releases page](https://github.com/SharkyCodeAndMore/OpenRack/releases) and run it. It installs only for your user and does not need administrator rights. It is an early version, so expect rough edges.
+Download `OpenRack-Setup-0.8.0.exe` from the [releases page](https://github.com/SharkyCodeAndMore/OpenRack/releases) and run it. It installs only for your user and does not need administrator rights. It is an early version, so expect rough edges.
 
 The installer is not signed, so Windows may show a warning the first time.
 
