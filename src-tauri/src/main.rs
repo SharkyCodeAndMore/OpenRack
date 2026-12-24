@@ -7,6 +7,7 @@ mod art;
 mod direct;
 mod lock;
 mod open;
+mod themes;
 mod update;
 
 use openrack_scan::{Game, Launch};
@@ -236,13 +237,17 @@ fn main() {
         .plugin(tauri_plugin_window_state::Builder::new().with_state_flags(StateFlags::SIZE | StateFlags::POSITION | StateFlags::MAXIMIZED).build())
         .plugin(tauri_plugin_dialog::init())
         .manage(Games::default())
+        .setup(|app| {
+            themes::watch(app.handle().clone());
+            Ok(())
+        })
         .on_page_load(|w, p| {
             // Shown once the page is there, to avoid a blank flash.
             if p.event() == tauri::webview::PageLoadEvent::Finished {
                 let _ = w.window().show();
             }
         })
-        .invoke_handler(tauri::generate_handler![games, find_art, set_cover, launch, open_folder, load_config, save_config, has_password, check_password, change_password, update::check_update, update::install_update])
+        .invoke_handler(tauri::generate_handler![games, find_art, set_cover, launch, open_folder, load_config, save_config, has_password, check_password, change_password, themes::themes, themes::install_theme, themes::share_theme, themes::open_themes, update::check_update, update::install_update])
         .run(tauri::generate_context!())
         .expect("OpenRack could not start");
 }

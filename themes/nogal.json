@@ -1,0 +1,35 @@
+{
+  "format": 1,
+  "id": "nogal",
+  "name": {
+    "en": "Walnut",
+    "es": "Nogal",
+    "fr": "Noyer"
+  },
+  "author": "SharkyCodeAndMore",
+  "version": "1.0.0",
+  "scheme": "dark",
+  "colors": {
+    "background": "#2d3325",
+    "surface": "#353c2c",
+    "raised": "#262b1f",
+    "hover": "#3c4431",
+    "text": "#f6efdf",
+    "muted": "#b9b89c",
+    "line": "#4a523c",
+    "accent": "#f2b04c",
+    "onAccent": "#2a1a08"
+  },
+  "apps": {
+    "openrack": {
+      "top": "#a76b3c",
+      "front": "#6d4123",
+      "frontInk": "#f7e2c4",
+      "edge": "#c98a55",
+      "spine": "#3b2414",
+      "shadow": "#0e120896",
+      "glow": "#12160c8c",
+      "caseRadius": 4
+    }
+  }
+}

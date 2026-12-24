@@ -1,0 +1,35 @@
+{
+  "format": 1,
+  "id": "vitrina",
+  "name": {
+    "en": "Showcase",
+    "es": "Vitrina",
+    "fr": "Vitrine"
+  },
+  "author": "SharkyCodeAndMore",
+  "version": "1.0.0",
+  "scheme": "dark",
+  "colors": {
+    "background": "#101113",
+    "surface": "#191b1e",
+    "raised": "#1b1d20",
+    "hover": "#282b2f",
+    "text": "#f4f5f5",
+    "muted": "#9a9fa5",
+    "line": "#2b2e32",
+    "accent": "#f4f5f5",
+    "onAccent": "#101113"
+  },
+  "apps": {
+    "openrack": {
+      "top": "#42484e",
+      "front": "#24272b",
+      "frontInk": "#c9ced3",
+      "edge": "#dfe9f0",
+      "spine": "#2a2d31",
+      "shadow": "#000000a6",
+      "glow": "#cfe4f22e",
+      "caseRadius": 4
+    }
+  }
+}

@@ -1,0 +1,42 @@
+{
+  "format": 1,
+  "id": "cartucho",
+  "name": {
+    "en": "Cartridge",
+    "es": "Cartucho",
+    "fr": "Cartouche"
+  },
+  "author": "SharkyCodeAndMore",
+  "version": "1.0.0",
+  "scheme": "light",
+  "colors": {
+    "background": "#a9b84a",
+    "surface": "#b4c256",
+    "raised": "#bccb62",
+    "hover": "#97a93f",
+    "text": "#10300f",
+    "muted": "#2f5430",
+    "line": "#7f9440",
+    "accent": "#10300f",
+    "onAccent": "#c4d36c"
+  },
+  "apps": {
+    "openrack": {
+      "top": "#4f7432",
+      "front": "#2c5530",
+      "frontInk": "#c4d36c",
+      "edge": "#10300f",
+      "spine": "#10300f",
+      "shadow": "#10300f70",
+      "caseRadius": 0,
+      "coverFilter": {
+        "grayscale": 1,
+        "contrast": 1.1,
+        "sepia": 1,
+        "hueRotate": 38,
+        "saturate": 2.1,
+        "brightness": 0.92
+      }
+    }
+  }
+}

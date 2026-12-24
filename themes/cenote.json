@@ -1,0 +1,35 @@
+{
+  "format": 1,
+  "id": "cenote",
+  "name": {
+    "en": "Cenote",
+    "es": "Cenote",
+    "fr": "Cénote"
+  },
+  "author": "SharkyCodeAndMore",
+  "version": "1.0.0",
+  "scheme": "dark",
+  "colors": {
+    "background": "#053b41",
+    "surface": "#0a4c51",
+    "raised": "#042e33",
+    "hover": "#0f5a5f",
+    "text": "#eefaf3",
+    "muted": "#92c2bd",
+    "line": "#1c6165",
+    "accent": "#7ff0cd",
+    "onAccent": "#04302c"
+  },
+  "apps": {
+    "openrack": {
+      "top": "#ece3c8",
+      "front": "#c9bd9a",
+      "frontInk": "#2d3527",
+      "edge": "#fbf5e1",
+      "spine": "#02262a",
+      "shadow": "#01181caa",
+      "glow": "#01191d99",
+      "caseRadius": 4
+    }
+  }
+}

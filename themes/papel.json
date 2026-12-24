@@ -1,0 +1,35 @@
+{
+  "format": 1,
+  "id": "papel",
+  "name": {
+    "en": "Paper",
+    "es": "Papel",
+    "fr": "Papier"
+  },
+  "author": "SharkyCodeAndMore",
+  "version": "1.0.0",
+  "scheme": "light",
+  "colors": {
+    "background": "#e4e8e9",
+    "surface": "#edf0f1",
+    "raised": "#f8fafa",
+    "hover": "#dde3e5",
+    "text": "#15191b",
+    "muted": "#59646a",
+    "line": "#c5cdd0",
+    "accent": "#c8321e",
+    "onAccent": "#ffffff"
+  },
+  "apps": {
+    "openrack": {
+      "top": "#ffffff",
+      "front": "#f6f8f8",
+      "frontInk": "#2b3438",
+      "edge": "#ffffff",
+      "spine": "#cfd6d9",
+      "shadow": "#24323a5e",
+      "glow": "#2b3b442e",
+      "caseRadius": 4
+    }
+  }
+}

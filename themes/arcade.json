@@ -1,0 +1,35 @@
+{
+  "format": 1,
+  "id": "arcade",
+  "name": {
+    "en": "Arcade",
+    "es": "Arcade",
+    "fr": "Arcade"
+  },
+  "author": "SharkyCodeAndMore",
+  "version": "1.0.0",
+  "scheme": "dark",
+  "colors": {
+    "background": "#17245c",
+    "surface": "#1d2d70",
+    "raised": "#111b47",
+    "hover": "#2a3b85",
+    "text": "#fff6d8",
+    "muted": "#aab6ea",
+    "line": "#33458f",
+    "accent": "#ff5136",
+    "onAccent": "#1c0602"
+  },
+  "apps": {
+    "openrack": {
+      "top": "#ffe07a",
+      "front": "#f4bd22",
+      "frontInk": "#1a2250",
+      "edge": "#fff0b4",
+      "spine": "#0d1538",
+      "shadow": "#070c28a6",
+      "glow": "#0a113580",
+      "caseRadius": 4
+    }
+  }
+}

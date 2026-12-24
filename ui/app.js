@@ -8,6 +8,8 @@ const THEMES = ["vitrina", "nogal", "papel", "arcade", "cenote", "cartucho"];
 const SOURCES = ["steam", "epic", "xbox", "riot", "battlenet", "ea", "ubisoft", "gog", "rockstar", "heroic", "lutris", "other", "manual"];
 const NAMES = { steam: "Steam", epic: "Epic Games", xbox: "Xbox", riot: "Riot Games", battlenet: "Battle.net", ea: "EA", ubisoft: "Ubisoft", gog: "GOG", rockstar: "Rockstar", heroic: "Heroic", lutris: "Lutris" };
 
+// Themes added by the person, and the one shared by the three apps, if any.
+let installed = [], shared = null;
 let cfg = { theme: "vitrina", lang: "", sort: "launcher", size: 158, after: "minimize", motion: true, online: true, updates: true, favorites: [], hidden: [], shown: [], shelves: {}, played: {}, direct: {}, directFirst: false, closeSteam: true, manual: [] };
 // Hidden games are shown only until they are hidden again or OpenRack closes, so this is not saved.
 let showHidden = false, locked = false;
@@ -52,9 +54,24 @@ function transition(change) {
 }
 
 /* Look */
+const known = id => has(THEMES, id) || installed.some(t => t.id === id);
+/** While the apps share a theme, that one wins; the one chosen here is kept for later. */
+const themeNow = () => known(shared) ? shared : known(cfg.theme) ? cfg.theme : "vitrina";
+async function loadThemes() {
+  const r = await invoke("themes").catch(e => console.error(e));
+  installed = r?.installed || []; shared = r?.active || null;
+  $("#installed").textContent = installed.map(themeCss).join("\n");
+}
+/** Another app, or the person, changed the shared folder. */
+async function themesChanged() {
+  await loadThemes();
+  if (root.dataset.theme !== themeNow()) await transition(() => { root.dataset.theme = themeNow(); });
+  const p = $("#pop");
+  if (!p.hidden && p.className === "themes") p.innerHTML = themesHtml();
+}
 function applyLook() {
   const system = matchMedia("(prefers-reduced-motion: reduce)").matches;
-  root.dataset.theme = THEMES.includes(cfg.theme) ? cfg.theme : "vitrina";
+  root.dataset.theme = themeNow();
   root.classList.toggle("still", !cfg.motion || system);
   root.style.setProperty("--w", cfg.size + "px");
   const lang = cfg.lang || (["es", "fr"].find(l => navigator.language.startsWith(l)) || "en");
@@ -62,12 +79,15 @@ function applyLook() {
   document.querySelectorAll("[data-t]").forEach(b => { b.title = T[b.dataset.t]; b.setAttribute("aria-label", b.title); });
   $("#q").placeholder = T.search; $("#q").setAttribute("aria-label", T.search);
 }
-async function setTheme(name, e) {
-  if (name === cfg.theme) return;
-  const r = e.currentTarget.getBoundingClientRect();
-  root.style.setProperty("--cx", (e.clientX || r.left + r.width / 2) + "px");
-  root.style.setProperty("--cy", (e.clientY || r.top + r.height / 2) + "px");
-  cfg.theme = name; save();
+async function setTheme(name, e, x, y) {
+  if (name === themeNow()) return;
+  const r = e.getBoundingClientRect();
+  root.style.setProperty("--cx", (x || r.left + r.width / 2) + "px");
+  root.style.setProperty("--cy", (y || r.top + r.height / 2) + "px");
+  if (shared) {
+    try { await invoke("share_theme", { id: name }); } catch (e) { console.error(e); return toast(T.themeFailed); }
+    shared = name;
+  } else { cfg.theme = name; save(); }
   root.classList.add("theming");
   await transition(() => {
     root.dataset.theme = name;
@@ -413,8 +433,32 @@ function under(button, kind, html) {
   showPop(kind, html, r.right, r.bottom + 6, button);
 }
 function themes(e) {
-  under(e.currentTarget, "themes", THEMES.map(t => `<button class="world" data-theme="${t}" aria-pressed="${t === root.dataset.theme}"><div><i></i><i></i><i></i></div><span>${T[t]}</span></button>`).join(""));
-  document.querySelectorAll(".world").forEach(w => w.onclick = e => setTheme(w.dataset.theme, e));
+  under(e.currentTarget, "themes", themesHtml());
+}
+function themesHtml() {
+  const all = [...THEMES.map(id => [id, T[id]]), ...installed.map(t => [t.id, t.name[root.lang] || t.name.en])];
+  return all.map(([id, name]) => `<button class="world" data-theme="${id}" title="${esc(name)}" aria-pressed="${id === root.dataset.theme}"><div><i></i><i></i><i></i></div><span>${esc(name)}</span></button>`).join("")
+    + `<div class="more"><label class="opt"><span>${T.sameTheme}<small>${T.sameThemeNote}</small></span><input type="checkbox" class="sw" data-share${shared ? " checked" : ""}></label>
+      <div class="acts"><button class="btn sm" data-do="theme">${icon("add")}${T.installTheme}</button><button class="btn sm" data-do="themes">${icon("folder_open")}${T.themeFolder}</button></div></div>`;
+}
+/** Turning it off gives each app its own theme back. */
+async function shareTheme(on) {
+  const id = on ? themeNow() : null;
+  try { await invoke("share_theme", { id }); } catch (e) { console.error(e); toast(T.themeFailed); }
+  await themesChanged();
+}
+async function installTheme() {
+  const path = await dialog.open({ filters: [{ name: T.themes, extensions: ["opentheme"] }] });
+  if (!path) return;
+  let t;
+  try { t = await invoke("install_theme", { path }); } catch (e) {
+    console.error(e);
+    return toast({ newer: T.newerTheme, official: T.haveTheme, io: T.themeFailed }[e] || T.badTheme);
+  }
+  await themesChanged();
+  const w = document.querySelector(`#pop .world[data-theme="${t.id}"]`);
+  await setTheme(t.id, w || $("#bTheme"));
+  toast(T.themeInstalled(t.name[root.lang] || t.name.en));
 }
 function settingsHtml() {
   const pick = (k, list) => `<select data-k="${k}" aria-label="${k}">${list.map(([v, t]) => `<option value="${v}"${cfg[k] === v ? " selected" : ""}>${t}</option>`).join("")}</select>`;
@@ -450,6 +494,8 @@ function menu(g, x, y) {
 function doIt(name) {
   if (name === "clear") { $("#q").value = ""; render(); $("#q").focus(); }
   if (name === "add") addGame();
+  if (name === "theme") installTheme();
+  if (name === "themes") invoke("open_themes").catch(() => toast(T.themeFailed));
   if (name === "hidden") revealHidden();
   if (name === "password") editPassword();
   if (name === "update") { closePop(); checkUpdate(true); }
@@ -464,6 +510,8 @@ $("#wX").onclick = async () => { if (saving) await flush(); win.close(); };
 $("#bTheme").onclick = themes;
 $("#bSet").onclick = e => under(e.currentTarget, "set", settingsHtml());
 $("#pop").addEventListener("input", changed);
+$("#pop").addEventListener("change", e => { if ("share" in e.target.dataset) shareTheme(e.target.checked); });
+$("#pop").addEventListener("click", e => { const w = e.target.closest(".world"); if (w) setTheme(w.dataset.theme, w, e.clientX, e.clientY); });
 $("#q").oninput = () => current ? closeDetail() : render();
 $("#nav").onclick = e => {
   const b = e.target.closest("button");
@@ -561,7 +609,8 @@ addEventListener("focus", () => { if (lastScan && Date.now() - lastScan > 15000)
 (async () => {
   cfg = { ...cfg, ...await invoke("load_config").catch(() => null) };
   delete cfg.showHidden;
-  locked = await invoke("has_password").catch(() => true);
+  [locked] = await Promise.all([invoke("has_password").catch(() => true), loadThemes()]);
+  window.__TAURI__.event?.listen("themes", themesChanged);
   delete cfg.noLauncher; // before 0.3.3, when going without the launcher was the default
   applyLook(); render(); await scan();
   version = await window.__TAURI__.app?.getVersion().catch(() => "") || "";

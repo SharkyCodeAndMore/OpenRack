@@ -143,6 +143,8 @@ main { overflow: hidden auto; padding: 0 14px 40px 28px; scrollbar-gutter: stabl
 .world div { display: flex; align-items: flex-end; gap: 5px; padding-left: 14px; height: 48px; }
 .world i { width: 20px; height: 34px; background: var(--ink); border-radius: calc(var(--case) / 2); transition: transform .4s var(--spring); }
 .world i:nth-child(2) { height: 40px; background: var(--accent); } .world i:nth-child(3) { height: 30px; background: var(--dim); }
+.world span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.more { grid-column: 1 / -1; padding: 0 8px 6px; } .more .acts { padding-top: 12px; } .more .opt { border: 0; }
 .world:hover i:nth-child(2) { transform: translateY(-6px) rotate(-6deg); }
 .world span { display: block; border-top: 5px solid var(--top); background: var(--front); color: var(--front-ink); padding: 5px 12px 7px; font-weight: 650; font-size: 13px; }
 #pop.set { width: 380px; padding: 8px 18px 16px; }
