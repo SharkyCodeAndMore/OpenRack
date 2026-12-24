@@ -164,6 +164,24 @@ pub mod win {
         1
     }
 
+    /// Hides the minimized windows of these programs. They come back when the program shows them again.
+    pub fn hide_minimized(programs: &[&str]) {
+        unsafe { EnumWindows(Some(hide), &programs as *const &[&str] as isize) };
+    }
+
+    unsafe extern "system" fn hide(w: HWND, data: isize) -> i32 {
+        let programs = *(data as *const &[&str]);
+        if IsIconic(w) != 0 && IsWindowVisible(w) != 0 {
+            let mut id = 0;
+            GetWindowThreadProcessId(w, &mut id);
+            let name = path(id).and_then(|p| Some(p.file_name()?.to_string_lossy().to_lowercase()));
+            if name.is_some_and(|n| programs.contains(&n.as_str())) {
+                ShowWindow(w, SW_HIDE);
+            }
+        }
+        1
+    }
+
     struct Search<'a> {
         ids: &'a [u32],
         found: Option<Window>,

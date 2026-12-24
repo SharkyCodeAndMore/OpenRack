@@ -1,4 +1,5 @@
-//! Closes Steam when the game ends, only when OpenRack was the one that opened it.
+//! Keeps Steam out of the way when OpenRack was the one that opened it: hides the minimized window
+//! that it leaves on the taskbar and, if wanted, closes Steam when the game ends.
 //!
 //! It runs as a second, windowless copy of the program, so it works even if OpenRack is closed
 //! while playing. It ends by itself.
@@ -8,11 +9,12 @@ use openrack_scan::{dir_key, windows::{steam_game_running, steam_program}, Game}
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-const FLAG: &str = "--close-steam-after";
+const FLAG: &str = "--steam-in-background";
+const CLOSE: &str = "close";
 
-pub fn watch(g: &Game) {
+pub fn watch(g: &Game, close: bool) {
     if let (Some(dir), Ok(me)) = (&g.dir, std::env::current_exe()) {
-        let _ = std::process::Command::new(me).arg(FLAG).arg(dir).spawn();
+        let _ = std::process::Command::new(me).arg(FLAG).arg(dir).args(close.then_some(CLOSE)).spawn();
     }
 }
 
@@ -23,7 +25,12 @@ pub fn handled() -> bool {
         return false;
     }
     if let Some(dir) = args.next() {
-        wait(Path::new(&dir));
+        let hiding = std::thread::spawn(hide_at_start);
+        if args.next().is_some_and(|a| a == CLOSE) {
+            wait(Path::new(&dir));
+        } else {
+            let _ = hiding.join();
+        }
     }
     true
 }
@@ -61,6 +68,16 @@ impl Watch {
         }
         // Some seconds for the cloud save, or for a game that restarts itself.
         if now - *self.idle_since.get_or_insert(now) >= Duration::from_secs(15) { Step::Close } else { Step::Wait }
+    }
+}
+
+/// Started with `-silent`, Steam still leaves its main window minimized, with a button on the taskbar.
+/// Only the first minute, so that a window the person minimizes later stays where they left it.
+fn hide_at_start() {
+    let start = Instant::now();
+    while start.elapsed() < Duration::from_secs(60) {
+        win::hide_minimized(&["steam.exe", "steamwebhelper.exe"]);
+        std::thread::sleep(Duration::from_millis(100));
     }
 }
 

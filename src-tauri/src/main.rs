@@ -135,7 +135,7 @@ async fn launch(state: State<'_, Games>, id: String, direct: bool, close: bool) 
 
 fn start(g: &Game, direct: bool, close: bool) -> std::io::Result<Option<bool>> {
     #[cfg(windows)]
-    let ours = close && g.source == "steam" && !direct::launcher_running(g);
+    let ours = g.source == "steam" && !direct::launcher_running(g);
     #[cfg(not(windows))]
     let _ = close;
     #[allow(unused_mut)]
@@ -147,7 +147,7 @@ fn start(g: &Game, direct: bool, close: bool) -> std::io::Result<Option<bool>> {
             Some(direct::Outcome::Direct) => return Ok(Some(true)),
             Some(direct::Outcome::Needs { started: true }) => {
                 if ours {
-                    after::watch(g);
+                    after::watch(g, close);
                 }
                 return Ok(Some(false));
             }
@@ -159,7 +159,7 @@ fn start(g: &Game, direct: bool, close: bool) -> std::io::Result<Option<bool>> {
     open::launch(&g.launch)?;
     #[cfg(windows)]
     if ours {
-        after::watch(g);
+        after::watch(g, close);
     }
     Ok(learned)
 }
