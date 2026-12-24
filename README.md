@@ -30,7 +30,7 @@ It also had to be small. OpenRack uses the web engine that Windows already inclu
 
 ## Install
 
-Download `OpenRack-Setup-0.5.0.exe` from the [releases page](https://github.com/SharkyCodeAndMore/OpenRack/releases) and run it. It installs only for your user and does not need administrator rights. It is an early version, so expect rough edges.
+Download `OpenRack-Setup-0.5.1.exe` from the [releases page](https://github.com/SharkyCodeAndMore/OpenRack/releases) and run it. It installs only for your user and does not need administrator rights. It is an early version, so expect rough edges.
 
 The installer is not signed, so Windows may show a warning the first time.
 
