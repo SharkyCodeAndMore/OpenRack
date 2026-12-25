@@ -165,19 +165,24 @@ pub mod win {
     }
 
     /// Hides the minimized windows of these programs. They come back when the program shows them again.
+    /// Goes by the system's list of processes, so it never opens a process, not even to read its name.
     pub fn hide_minimized(programs: &[&str]) {
-        unsafe { EnumWindows(Some(hide), &programs as *const &[&str] as isize) };
+        let mut found: Vec<(HWND, u32)> = Vec::new();
+        unsafe { EnumWindows(Some(minimized), &mut found as *mut Vec<(HWND, u32)> as isize) };
+        if found.is_empty() {
+            return;
+        }
+        let ids: Vec<u32> = processes().into_iter().filter(|p| programs.contains(&p.name.as_str())).map(|p| p.id).collect();
+        for (w, _) in found.into_iter().filter(|(_, id)| ids.contains(id)) {
+            unsafe { ShowWindow(w, SW_HIDE) };
+        }
     }
 
-    unsafe extern "system" fn hide(w: HWND, data: isize) -> i32 {
-        let programs = *(data as *const &[&str]);
+    unsafe extern "system" fn minimized(w: HWND, data: isize) -> i32 {
         if IsIconic(w) != 0 && IsWindowVisible(w) != 0 {
             let mut id = 0;
             GetWindowThreadProcessId(w, &mut id);
-            let name = path(id).and_then(|p| Some(p.file_name()?.to_string_lossy().to_lowercase()));
-            if name.is_some_and(|n| programs.contains(&n.as_str())) {
-                ShowWindow(w, SW_HIDE);
-            }
+            (*(data as *mut Vec<(HWND, u32)>)).push((w, id));
         }
         1
     }

@@ -162,6 +162,8 @@ fn start(g: &Game, direct: bool, close: bool) -> std::io::Result<Option<bool>> {
     #[cfg(windows)]
     if ours {
         after::watch(g, close);
+    } else if g.source == "riot" {
+        after::watch_riot();
     }
     Ok(learned)
 }

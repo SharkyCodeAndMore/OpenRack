@@ -33,7 +33,7 @@ It also had to be small. OpenRack uses the web engine that Windows already inclu
 
 ## Install
 
-Download `OpenRack-Setup-0.8.0.exe` from the [releases page](https://github.com/SharkyCodeAndMore/OpenRack/releases) and run it. It installs only for your user and does not need administrator rights. It is an early version, so expect rough edges.
+Download `OpenRack-Setup-0.8.1.exe` from the [releases page](https://github.com/SharkyCodeAndMore/OpenRack/releases) and run it. It installs only for your user and does not need administrator rights. It is an early version, so expect rough edges.
 
 The installer is not signed, so Windows may show a warning the first time.
 
@@ -41,9 +41,10 @@ Made for Windows 11. It needs the WebView2 runtime, which Windows 11 already inc
 
 ## Good to know
 
-- **Riot games and games with their own launcher** may still show that launcher's window. OpenRack can only hide the ones that offer a way to start hidden.
+- **Riot games (VALORANT, League of Legends, Teamfight Tactics)** open in the Riot Client, and you press Play there. Riot has turned off automatic start on its side, so its own desktop shortcuts stop at the same button. What OpenRack does is clear the client away: once the game starts, it disappears from the taskbar and stays in the background. Before that it is never hidden, because it may be asking you to sign in or to update. To see the client again, open the game from OpenRack once more. OpenRack only hides the client's window, and does not touch the game or its anti-cheat. The League of Legends client stays visible, since that is where you find a match.
+- **Games with their own launcher** may still show that launcher's window. OpenRack can only hide the ones that offer a way to start hidden. Silver Palace, for example, asks for administrator permission and waits for you to press Play, and then its launcher hides by itself.
 - **Direct mode** is an option in Settings, off by default. It opens a Steam or Epic game without the launcher at all, when the game allows it. You lose cloud saves, play time, achievements and online play. OpenRack does not get around any protection: if a game asks for its launcher, it gets it, and games with an anti-cheat are never tried.
-- **Steam and Epic** are tested with real games. Xbox, Battle.net, EA, Ubisoft, GOG and Rockstar support is written, but has not been tried with real installs. If a game is missing, please open an issue.
+- **Steam, Epic, VALORANT, League of Legends and Silver Palace** are tested with real games. Xbox, Battle.net, EA, Ubisoft, GOG and Rockstar support is written, but has not been tried with real installs. If a game is missing, please open an issue.
 
 ## Linux
 

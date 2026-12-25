@@ -1,5 +1,6 @@
-//! Keeps Steam out of the way when OpenRack was the one that opened it: hides the minimized window
-//! that it leaves on the taskbar and, if wanted, closes Steam when the game ends.
+//! Keeps launchers out of the way. Steam, when OpenRack was the one that opened it: hides the minimized
+//! window that it leaves on the taskbar and, if wanted, closes Steam when the game ends. Riot: the person
+//! has to press Play in its client, so it is hidden only once the game has started.
 //!
 //! It runs as a second, windowless copy of the program, so it works even if OpenRack is closed
 //! while playing. It ends by itself.
@@ -11,6 +12,10 @@ use std::time::{Duration, Instant};
 
 const FLAG: &str = "--steam-in-background";
 const CLOSE: &str = "close";
+const RIOT: &str = "--riot-in-background";
+const RIOT_CLIENT: &str = "riot client.exe";
+/// Teamfight Tactics opens the League of Legends client.
+const RIOT_GAMES: [&str; 2] = ["valorant.exe", "leagueclient.exe"];
 
 pub fn watch(g: &Game, close: bool) {
     if let (Some(dir), Ok(me)) = (&g.dir, std::env::current_exe()) {
@@ -18,11 +23,22 @@ pub fn watch(g: &Game, close: bool) {
     }
 }
 
+pub fn watch_riot() {
+    if let Ok(me) = std::env::current_exe() {
+        let _ = std::process::Command::new(me).arg(RIOT).spawn();
+    }
+}
+
 /// True when this copy was started only to wait, and has finished.
 pub fn handled() -> bool {
     let mut args = std::env::args_os().skip(1);
-    if args.next().is_none_or(|a| a != FLAG) {
-        return false;
+    match args.next() {
+        Some(a) if a == FLAG => {}
+        Some(a) if a == RIOT => {
+            riot();
+            return true;
+        }
+        _ => return false,
     }
     if let Some(dir) = args.next() {
         let hiding = std::thread::spawn(hide_at_start);
@@ -81,6 +97,59 @@ fn hide_at_start() {
     }
 }
 
+#[derive(Debug, PartialEq)]
+enum Riot {
+    Wait,
+    Hide,
+    Leave,
+}
+
+/// Kept apart from Windows so it can be tested.
+#[derive(Default)]
+struct RiotWatch {
+    client_seen: bool,
+    game_since: Option<Duration>,
+}
+
+impl RiotWatch {
+    fn step(&mut self, now: Duration, client: bool, game: bool) -> Riot {
+        self.client_seen |= client;
+        if !client && (self.client_seen || now > Duration::from_secs(60)) {
+            return Riot::Leave;
+        }
+        match (game, self.game_since) {
+            // Before the game, the window may be asking to sign in, to update or to press Play.
+            // Long enough for an update.
+            (false, None) => if now > Duration::from_secs(1800) { Riot::Leave } else { Riot::Wait },
+            (false, Some(_)) => Riot::Leave,
+            // It minimizes itself more than once while the game opens.
+            (true, since) => if now - since.unwrap_or(now) > Duration::from_secs(60) {
+                Riot::Leave
+            } else {
+                self.game_since = since.or(Some(now));
+                Riot::Hide
+            },
+        }
+    }
+}
+
+fn riot() {
+    let (start, mut w) = (Instant::now(), RiotWatch::default());
+    loop {
+        let all = win::processes();
+        let on = |n: &str| all.iter().any(|p| p.name == n);
+        let pause = match w.step(start.elapsed(), on(RIOT_CLIENT), RIOT_GAMES.iter().any(|g| on(g))) {
+            Riot::Wait => 500,
+            Riot::Hide => {
+                win::hide_minimized(&[RIOT_CLIENT]);
+                150
+            }
+            Riot::Leave => return,
+        };
+        std::thread::sleep(Duration::from_millis(pause));
+    }
+}
+
 fn wait(dir: &Path) {
     let inside = format!("{}/", dir_key(dir));
     let (start, mut w) = (Instant::now(), Watch::default());
@@ -124,6 +193,24 @@ mod tests {
         assert_eq!(run(&[(9, true, true), (100, true, false), (115, true, false)]), Step::Close);
         // A second game before the time is up starts the wait again.
         assert_eq!(run(&[(9, true, true), (100, true, false), (110, true, true), (116, true, false)]), Step::Wait);
+    }
+
+    #[test]
+    fn hides_riot_only_with_the_game_open() {
+        let run = |seen: &[(u64, bool, bool)]| {
+            let mut w = RiotWatch::default();
+            seen.iter().map(|(t, c, g)| w.step(Duration::from_secs(*t), *c, *g)).last().unwrap()
+        };
+        // Signing in, updating or waiting for Play.
+        assert_eq!(run(&[(1, false, false), (5, true, false), (900, true, false)]), Riot::Wait);
+        assert_eq!(run(&[(5, true, false), (20, true, true)]), Riot::Hide);
+        assert_eq!(run(&[(5, true, false), (20, true, true), (80, true, true)]), Riot::Hide);
+        // Later it belongs to the person again.
+        assert_eq!(run(&[(5, true, false), (20, true, true), (81, true, true)]), Riot::Leave);
+        assert_eq!(run(&[(5, true, false), (20, true, true), (40, true, false)]), Riot::Leave);
+        assert_eq!(run(&[(5, true, false), (9, false, false)]), Riot::Leave);
+        assert_eq!(run(&[(61, false, false)]), Riot::Leave);
+        assert_eq!(run(&[(5, true, false), (1801, true, false)]), Riot::Leave);
     }
 
     #[test]
