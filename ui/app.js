@@ -53,6 +53,18 @@ function transition(change) {
   return document.startViewTransition(change).finished.catch(() => {});
 }
 
+/** The new theme opens as a circle from a point. */
+let opening = 0;
+async function openTheme(x, y, change) {
+  const mine = ++opening;
+  root.style.setProperty("--cx", x + "px");
+  root.style.setProperty("--cy", y + "px");
+  root.classList.add("theming");
+  await transition(change);
+  if (mine === opening) root.classList.remove("theming");
+}
+const middle = e => { const r = e.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; };
+
 /* Look */
 const known = id => has(THEMES, id) || installed.some(t => t.id === id);
 /** While the apps share a theme, that one wins; the one chosen here is kept for later. */
@@ -147,9 +159,19 @@ function repaintThemes() {
   const y = p.scrollTop; p.innerHTML = themesHtml(); p.scrollTop = y;
 }
 /** Another app, or the person, changed the shared folder. */
+let away = false;
 async function themesChanged() {
   await loadThemes();
-  if (root.dataset.theme !== themeNow()) await transition(() => { root.dataset.theme = themeNow(); });
+  // Minimized: the change waits, to be seen when the window is back. No event of the page tells it reliably.
+  if (away) return;
+  away = true;
+  const small = () => win.isMinimized().catch(() => false), pause = ms => new Promise(r => setTimeout(r, ms));
+  if (await small()) {
+    do await pause(400); while (await small());
+    await pause(200);
+  }
+  away = false;
+  if (root.dataset.theme !== themeNow()) await openTheme(...middle($("#bTheme")), () => { root.dataset.theme = themeNow(); });
   await paintScene();
   // Not while a slider is being dragged.
   if (!document.activeElement?.matches("#pop input[type=range]")) repaintThemes();
@@ -166,20 +188,17 @@ function applyLook() {
 }
 async function setTheme(name, e, x, y) {
   if (name === themeNow()) return;
-  const r = e.getBoundingClientRect();
-  root.style.setProperty("--cx", (x || r.left + r.width / 2) + "px");
-  root.style.setProperty("--cy", (y || r.top + r.height / 2) + "px");
+  // Measured now: the button may be drawn again while saving.
+  const at = x || y ? [x, y] : middle(e);
   if (shared) {
     try { await invoke("share_theme", { id: name }); } catch (e) { console.error(e); return toast(T.themeFailed); }
     shared = name;
   } else { cfg.theme = name; save(); }
-  root.classList.add("theming");
-  await transition(() => {
+  await openTheme(...at, () => {
     root.dataset.theme = name;
     document.querySelectorAll(".world").forEach(w => w.setAttribute("aria-pressed", w.dataset.theme === name));
   });
   paintScene();
-  root.classList.remove("theming");
 }
 
 /* The wall */
