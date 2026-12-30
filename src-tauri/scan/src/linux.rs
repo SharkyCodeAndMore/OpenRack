@@ -38,7 +38,7 @@ pub fn scan_home(home: &Path) -> Vec<Game> {
     for d in steam_dirs.iter().map(|d| home.join(d)).filter(|d| d.join("steamapps").is_dir()) {
         let real = d.canonicalize().unwrap_or(d);
         if !seen.contains(&real) {
-            out.extend(steam::scan(&real));
+            out.extend(steam::scan(&real, None));
             seen.push(real);
         }
     }

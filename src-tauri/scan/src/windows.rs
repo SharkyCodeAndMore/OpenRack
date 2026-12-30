@@ -1,9 +1,11 @@
 //! Windows: registry entries of each launcher, then any other installed program that looks like a game.
 
-use crate::{dir_key, epic, file_name, icon, list, read, steam, xbox, Game, Launch};
+use crate::{dir_key, epic, file_name, icon, list, read, steam, store, xbox, Game, Launch, Update, UpdateState};
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use winreg::{enums::*, RegKey, HKEY};
+
+const STEAM: &str = r"Software\Valve\Steam";
 
 struct Program {
     key: String,
@@ -25,10 +27,10 @@ const NEVER: &[&str] = &[
 pub fn scan(icons: &Path) -> Vec<Game> {
     let programs = programs();
     let mut out = Vec::new();
-    if let Some(p) = text(HKEY_CURRENT_USER, r"Software\Valve\Steam", "SteamPath") {
-        out.extend(steam::scan(Path::new(&p)));
+    if let Some(p) = steam_root() {
+        out.extend(steam::scan(&p, steam_active().as_deref()));
     }
-    let data = std::env::var_os("ProgramData").map(PathBuf::from).unwrap_or_else(|| r"C:\ProgramData".into());
+    let data = program_data();
     if let Some(local) = std::env::var_os("LOCALAPPDATA") {
         out.extend(epic::installations(&Path::new(&local).join("com.epicgames.eglv2")));
     }
@@ -49,6 +51,7 @@ pub fn scan(icons: &Path) -> Vec<Game> {
     gog(&mut out);
     let mut out: Vec<Game> = out.into_iter().filter(|g| g.dir.as_ref().is_none_or(|d| d.exists())).collect();
     others(&programs, &mut out);
+    out.extend(store::scan(icons));
     for g in out.iter_mut().filter(|g| g.icon.is_none() && g.source != "steam") {
         let exe = match &g.launch {
             Launch::Exe { path, .. } => Some(path.clone()),
@@ -59,20 +62,77 @@ pub fn scan(icons: &Path) -> Vec<Game> {
     out
 }
 
+/// Steam's folder.
+fn steam_root() -> Option<PathBuf> {
+    text(HKEY_CURRENT_USER, STEAM, "SteamPath").map(PathBuf::from)
+}
+
+/// The profile open in Steam right now, by the name of its folder. None when Steam is closed.
+fn steam_active() -> Option<String> {
+    let k = RegKey::predef(HKEY_CURRENT_USER).open_subkey(format!(r"{STEAM}\ActiveProcess")).ok()?;
+    k.get_value::<u32, _>("ActiveUser").ok().filter(|u| *u != 0).map(|u| u.to_string())
+}
+
 pub fn steam_program() -> Option<String> {
     text(HKEY_CURRENT_USER, r"Software\Valve\Steam", "SteamExe").map(|p| p.replace('/', "\\"))
 }
 
-/// The program that handles Epic's links: `"C:\...\EpicGamesLauncher.exe" "%1"`.
 pub fn epic_program() -> Option<String> {
-    let c = text(HKEY_CLASSES_ROOT, r"com.epicgames.launcher\shell\open\command", "")?;
-    let p = c.trim_start().strip_prefix('"')?.split('"').next()?;
-    p.to_lowercase().ends_with("epicgameslauncher.exe").then(|| p.to_string())
+    handler("com.epicgames.launcher", "epicgameslauncher.exe")
+}
+
+/// The program that handles a launcher's links, only if it is the expected one.
+fn handler(scheme: &str, name: &str) -> Option<String> {
+    let c = text(HKEY_CLASSES_ROOT, &format!(r"{scheme}\shell\open\command"), "")?;
+    handled_by(&c, name)
+}
+
+/// From `"C:\...\EpicGamesLauncher.exe" "%1"`, or the same without quotes.
+fn handled_by(command: &str, name: &str) -> Option<String> {
+    let c = command.trim();
+    let p = match c.strip_prefix('"') {
+        Some(rest) => rest.split('"').next()?,
+        None => &c[..c.to_ascii_lowercase().find(".exe")? + 4],
+    };
+    p.to_lowercase().ends_with(&format!("\\{name}")).then(|| p.to_string())
+}
+
+/// How to open a launcher with its own window, or None when it is not installed.
+pub fn launcher(source: &str) -> Option<Launch> {
+    let local = |path: &str, value: &str| text(HKEY_LOCAL_MACHINE, path, value).map(PathBuf::from);
+    let program = match source {
+        "steam" => {
+            // It may be running without a window: this link shows it, and starting it again does not always.
+            return steam_program().filter(|p| Path::new(p).is_file()).map(|_| Launch::Uri("steam://open/games".into()));
+        }
+        "xbox" => {
+            let app = text(HKEY_CLASSES_ROOT, "msxbox", "URL Protocol").is_some();
+            return app.then(|| Launch::Uri(r"shell:AppsFolder\Microsoft.GamingApp_8wekyb3d8bbwe!Microsoft.Xbox.App".into()));
+        }
+        "epic" => epic_program()?.into(),
+        "riot" => riot_client(&program_data())?,
+        "battlenet" => handler("battlenet", "battle.net.exe")?.into(),
+        "ea" => handler("origin2", "ealauncher.exe")?.into(),
+        "ubisoft" => handler("uplay", "ubisoftconnect.exe").or_else(|| handler("uplay", "upc.exe"))?.into(),
+        "gog" => local(r"SOFTWARE\WOW6432Node\GOG.com\GalaxyClient\paths", "client")?.join("GalaxyClient.exe"),
+        "rockstar" => local(r"SOFTWARE\WOW6432Node\Rockstar Games\Launcher", "InstallFolder")?.join("Launcher.exe"),
+        _ => return None,
+    };
+    program.is_file().then(|| Launch::Exe { path: program, args: vec![] })
+}
+
+fn program_data() -> PathBuf {
+    std::env::var_os("ProgramData").map(PathBuf::from).unwrap_or_else(|| r"C:\ProgramData".into())
 }
 
 /// Whether Steam says that one of its games is running.
 pub fn steam_game_running() -> bool {
     RegKey::predef(HKEY_CURRENT_USER).open_subkey(r"Software\Valve\Steam").and_then(|k| k.get_value::<u32, _>("RunningAppID")).unwrap_or(0) != 0
+}
+
+/// Whether the taskbar is light. Windows keeps it apart from the color of the apps.
+pub fn light_taskbar() -> bool {
+    RegKey::predef(HKEY_CURRENT_USER).open_subkey(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize").and_then(|k| k.get_value::<u32, _>("SystemUsesLightTheme")).unwrap_or(0) != 0
 }
 
 fn text(root: HKEY, path: &str, value: &str) -> Option<String> {
@@ -124,12 +184,15 @@ fn main_exe(dir: &Path) -> Option<PathBuf> {
     list(dir).into_iter().filter(|p| is_program(p)).max_by_key(|p| std::fs::metadata(p).map(|m| m.len()).unwrap_or(0))
 }
 
-fn riot(data: &Path, programs: &[Program], out: &mut Vec<Game>) {
-    let Some(client) = read(&data.join(r"Riot Games\RiotClientInstalls.json"))
+fn riot_client(data: &Path) -> Option<PathBuf> {
+    read(&data.join(r"Riot Games\RiotClientInstalls.json"))
         .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
         .and_then(|v| v["rc_default"].as_str().or(v["rc_live"].as_str()).map(|s| PathBuf::from(s.replace('/', "\\"))))
         .filter(|p| p.is_file())
-    else { return };
+}
+
+fn riot(data: &Path, programs: &[Program], out: &mut Vec<Game>) {
+    let Some(client) = riot_client(data) else { return };
     for d in list(&data.join(r"Riot Games\Metadata")) {
         let full = file_name(&d);
         let Some((product, line)) = full.split_once('.') else { continue };
@@ -142,6 +205,28 @@ fn riot(data: &Path, programs: &[Program], out: &mut Vec<Game>) {
         g.lookup = Some(("riot".into(), product.into()));
         out.push(g);
     }
+}
+
+/// The achievements of a Steam game right now.
+pub fn achievements(id: &str) -> Option<(u32, u32)> {
+    steam::achievements(&steam_root()?, steam_active().as_deref(), id.strip_prefix("steam:")?)
+}
+
+/// Games with a newer version, for the launchers that write it down: Steam and Riot.
+pub fn updates(steam_awake: bool) -> Vec<(String, Update)> {
+    let mut out = steam_root().map(|p| steam::updates(&p, steam_awake)).unwrap_or_default();
+    for d in list(&program_data().join(r"Riot Games\Metadata")) {
+        let full = file_name(&d);
+        if read(&d.join(format!("{full}.update-status.json"))).is_some_and(|t| riot_update(&t)) {
+            out.push((format!("riot:{full}"), Update { state: UpdateState::Pending, total: None, done: 0 }));
+        }
+    }
+    out
+}
+
+fn riot_update(text: &str) -> bool {
+    let v: serde_json::Value = serde_json::from_str(text).unwrap_or_default();
+    v["status"]["updateAvailable"] == true || v["status"]["updateRequired"] == true
 }
 
 fn riot_folder(yaml: &str) -> Option<PathBuf> {
@@ -248,6 +333,21 @@ mod tests {
     fn icon_entries() {
         assert_eq!(icon_path("\"C:\\A b\\x.exe\",0"), PathBuf::from("C:\\A b\\x.exe"));
         assert_eq!(icon_path("C:\\a,b\\x.exe"), PathBuf::from("C:\\a,b\\x.exe"));
+    }
+
+    #[test]
+    fn link_handlers() {
+        let epic = |c: &str| handled_by(c, "epicgameslauncher.exe");
+        assert_eq!(epic(r#""C:\A b\EpicGamesLauncher.exe" "%1""#).as_deref(), Some(r"C:\A b\EpicGamesLauncher.exe"));
+        assert_eq!(epic(r#"C:\A b\EpicGamesLauncher.exe "%1""#).as_deref(), Some(r"C:\A b\EpicGamesLauncher.exe"));
+        assert_eq!((epic(r#""C:\x\other.exe" "%1""#), epic("nothing"), epic("")), (None, None, None));
+    }
+
+    #[test]
+    fn riot_updates() {
+        assert!(!riot_update(r#"{"status":{"updateAvailable":false,"updateRequired":false}}"#));
+        assert!(riot_update(r#"{"status":{"updateAvailable":true,"updateRequired":false}}"#));
+        assert!(!riot_update("") && !riot_update("{broken"));
     }
 
     #[test]

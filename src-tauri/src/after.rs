@@ -152,13 +152,14 @@ fn riot() {
 
 fn wait(dir: &Path) {
     let inside = format!("{}/", dir_key(dir));
+    let names = crate::back::programs_in(dir);
     let (start, mut w) = (Instant::now(), Watch::default());
     loop {
         std::thread::sleep(Duration::from_secs(3));
         let all = win::processes();
         let steam = all.iter().any(|p| p.name == "steam.exe");
         // Steam says when any of its games is running; the folder covers the ones it misses.
-        let playing = steam_game_running() || all.iter().any(|p| win::path(p.id).is_some_and(|x| dir_key(&x).starts_with(&inside)));
+        let playing = steam_game_running() || all.iter().any(|p| names.contains(&p.name) && win::path(p.id).is_some_and(|x| dir_key(&x).starts_with(&inside)));
         match w.step(start.elapsed(), steam, playing) {
             Step::Wait => {}
             Step::Leave => return,

@@ -11,6 +11,8 @@ pub mod xbox;
 #[cfg(windows)]
 pub mod icon;
 #[cfg(windows)]
+pub mod store;
+#[cfg(windows)]
 pub mod windows;
 
 use serde::{Deserialize, Serialize};
@@ -44,8 +46,28 @@ pub struct Game {
     pub size: Option<u64>,
     /// Hidden by the person in the launcher itself.
     pub hidden: bool,
+    /// Unlocked and total.
+    pub achievements: Option<(u32, u32)>,
     /// Platform and id used to look for art online.
     pub lookup: Option<(String, String)>,
+}
+
+/// A newer version of a game, as its launcher tells it.
+#[derive(Clone, Copy, Debug, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Update {
+    pub state: UpdateState,
+    /// Bytes to download, when the launcher says how many.
+    pub total: Option<u64>,
+    pub done: u64,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub enum UpdateState {
+    Pending,
+    Running,
+    Paused,
 }
 
 impl Game {
@@ -64,6 +86,7 @@ impl Game {
             playtime: None,
             size: None,
             hidden: false,
+            achievements: None,
             lookup: None,
         }
     }

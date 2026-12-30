@@ -38,7 +38,7 @@ fn plain(s: &str) -> String {
     s.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect()
 }
 
-fn protected(dir: &Path, depth: u8) -> bool {
+pub fn protected(dir: &Path, depth: u8) -> bool {
     std::fs::read_dir(dir).into_iter().flatten().flatten().any(|e| {
         let n = e.file_name().to_string_lossy().to_lowercase();
         ANTICHEAT.iter().any(|a| n.contains(a)) || (depth > 0 && e.file_type().is_ok_and(|t| t.is_dir()) && protected(&e.path(), depth - 1))
@@ -62,6 +62,7 @@ pub fn attempt(g: &Game, exe: &Path) -> Outcome {
         return Outcome::Needs { started: false };
     };
     let inside = format!("{}/", dir_key(dir));
+    let names = crate::back::programs_in(dir);
     let (start, mut shown) = (Instant::now(), None::<Instant>);
     while start.elapsed() < Duration::from_secs(20) {
         std::thread::sleep(Duration::from_millis(250));
@@ -71,7 +72,7 @@ pub fn attempt(g: &Game, exe: &Path) -> Outcome {
         }
         // Some games start a second program and close the first one.
         let closed = !matches!(child.try_wait(), Ok(None));
-        let mut ours: Vec<u32> = all.iter().filter(|p| win::path(p.id).is_some_and(|x| dir_key(&x).starts_with(&inside))).map(|p| p.id).collect();
+        let mut ours: Vec<u32> = all.iter().filter(|p| names.contains(&p.name) && win::path(p.id).is_some_and(|x| dir_key(&x).starts_with(&inside))).map(|p| p.id).collect();
         if !closed && !ours.contains(&child.id()) {
             ours.push(child.id());
         }
@@ -183,6 +184,49 @@ pub mod win {
             let mut id = 0;
             GetWindowThreadProcessId(w, &mut id);
             (*(data as *mut Vec<(HWND, u32)>)).push((w, id));
+        }
+        1
+    }
+
+    /// A program that is open, only to know when it ends.
+    pub struct Running(windows_sys::Win32::Foundation::HANDLE);
+
+    impl Running {
+        pub fn open(id: u32) -> Option<Self> {
+            let h = unsafe { OpenProcess(PROCESS_SYNCHRONIZE, 0, id) };
+            (!h.is_null()).then_some(Running(h))
+        }
+
+        /// Waits this many milliseconds at most. Windows does the waiting. If it cannot, that counts as ended.
+        pub fn ended(&self, ms: u32) -> bool {
+            unsafe { WaitForSingleObject(self.0, ms) != windows_sys::Win32::Foundation::WAIT_TIMEOUT }
+        }
+    }
+
+    impl Drop for Running {
+        fn drop(&mut self) {
+            unsafe { CloseHandle(self.0) };
+        }
+    }
+
+    /// Whether any of these windows is still there.
+    pub fn on_screen(windows: &[isize]) -> bool {
+        windows.iter().any(|w| unsafe { IsWindowVisible(*w as HWND) } != 0)
+    }
+
+    /// The windows of these processes that are on screen or minimized. `all` includes menus and dialogs.
+    pub fn windows(ids: &[u32], all: bool) -> Vec<isize> {
+        let mut s = (ids, all, Vec::new());
+        unsafe { EnumWindows(Some(add_window), &mut s as *mut (&[u32], bool, Vec<isize>) as isize) };
+        s.2
+    }
+
+    unsafe extern "system" fn add_window(w: HWND, data: isize) -> i32 {
+        let s = &mut *(data as *mut (&[u32], bool, Vec<isize>));
+        let mut id = 0;
+        GetWindowThreadProcessId(w, &mut id);
+        if s.0.contains(&id) && IsWindowVisible(w) != 0 && (s.1 || GetWindow(w, GW_OWNER).is_null()) {
+            s.2.push(w as isize);
         }
         1
     }

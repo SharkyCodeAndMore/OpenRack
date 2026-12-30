@@ -10,16 +10,25 @@ const RT_GROUP_ICON: *const u16 = 14 as _;
 
 /// Reuses the file from an earlier run while the program has not changed.
 pub fn cached(exe: &Path, folder: &Path) -> Option<PathBuf> {
-    let m = std::fs::metadata(exe).ok()?;
+    keep(exe, folder, "ico", extract)
+}
+
+/// The same for a picture that is already a file.
+pub fn copied(picture: &Path, folder: &Path) -> Option<PathBuf> {
+    keep(picture, folder, "png", |p| std::fs::read(p).ok())
+}
+
+fn keep(from: &Path, folder: &Path, ext: &str, get: impl Fn(&Path) -> Option<Vec<u8>>) -> Option<PathBuf> {
+    let m = std::fs::metadata(from).ok()?;
     let mut h = 0xcbf29ce484222325u64;
     let stamp = m.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs();
-    for b in crate::dir_key(exe).bytes().chain(stamp.to_le_bytes()) {
+    for b in crate::dir_key(from).bytes().chain(stamp.to_le_bytes()) {
         h = (h ^ b as u64).wrapping_mul(0x100000001b3);
     }
-    let out = folder.join(format!("{h:016x}.ico"));
+    let out = folder.join(format!("{h:016x}.{ext}"));
     if !out.is_file() {
         std::fs::create_dir_all(folder).ok()?;
-        std::fs::write(&out, extract(exe)?).ok()?;
+        std::fs::write(&out, get(from)?).ok()?;
     }
     Some(out)
 }

@@ -10,12 +10,14 @@ const NAMES = { steam: "Steam", epic: "Epic Games", xbox: "Xbox", riot: "Riot Ga
 
 // Themes added by the person, and the one shared by the three apps, if any.
 let installed = [], shared = null, mine = {}, keeping = 0;
-let cfg = { theme: "vitrina", lang: "", sort: "launcher", size: 158, after: "minimize", motion: true, online: true, updates: true, favorites: [], hidden: [], shown: [], shelves: {}, played: {}, direct: {}, directFirst: false, closeSteam: true, manual: [] };
+let cfg = { theme: "vitrina", lang: "", sort: "launcher", size: 158, after: "hide", motion: true, online: true, updates: true, favorites: [], hidden: [], shown: [], shelves: {}, order: {}, played: {}, direct: {}, directFirst: false, closeSteam: true, tray: true, manual: [] };
 // Hidden games are shown only until they are hidden again or OpenRack closes, so this is not saved.
 let showHidden = false, locked = false;
+// The window is closed and OpenRack waits next to the clock.
+let tucked = false;
 const onWindows = navigator.userAgent.includes("Windows");
 let version = "";
-let games = [], tab = "all", current = null, T = TEXT.es, lastScan = 0, scanning = null;
+let games = [], launchers = [], tab = "all", current = null, T = TEXT.es, lastScan = 0, scanning = null;
 
 /* Small helpers */
 const icon = n => `<svg class="i" viewBox="0 -960 960 960" aria-hidden="true"><path d="${ICONS[n]}"/></svg>`;
@@ -50,7 +52,10 @@ function toast(t) {
 /** Runs a change with a view transition where the engine has them. */
 function transition(change) {
   if (!cfg.motion || !document.startViewTransition) { change(); return Promise.resolve(); }
-  return document.startViewTransition(change).finished.catch(() => {});
+  const t = document.startViewTransition(change);
+  // Another one can start before this one is ready.
+  t.ready.catch(() => {});
+  return t.finished.catch(() => {});
 }
 
 /** The new theme opens as a circle from a point. */
@@ -165,7 +170,7 @@ async function themesChanged() {
   // Minimized: the change waits, to be seen when the window is back. No event of the page tells it reliably.
   if (away) return;
   away = true;
-  const small = () => win.isMinimized().catch(() => false), pause = ms => new Promise(r => setTimeout(r, ms));
+  const small = async () => tucked || await win.isMinimized().catch(() => false), pause = ms => new Promise(r => setTimeout(r, ms));
   if (await small()) {
     do await pause(400); while (await small());
     await pause(200);
@@ -209,35 +214,41 @@ function face(g) {
 }
 const box = g => `<div class="face">${face(g)}</div><div class="side"${g.cover || g.icon ? ` style="background-image:url(&quot;${src(g.cover || g.icon)}&quot;)"` : ""}><span>${esc(g.name)}</span></div>`;
 
-function item(g, n) {
+function item(g, n, dim) {
   const fav = has(cfg.favorites, g.id);
-  return `<li class="item${isHidden(g) ? " off" : ""}" data-id="${esc(g.id)}" style="--n:${Math.min(n, 40)}">
+  return `<li class="item${dim && isHidden(g) ? " off" : ""}" data-id="${esc(g.id)}" style="--n:${Math.min(n, 40)}">
     <button class="case" aria-label="${esc(g.name)}">${box(g)}</button>
     <button class="go" tabindex="-1" aria-label="${esc(T.play + " " + g.name)}">${icon("play")}</button>
     <div class="tag">${fav ? icon("star_on") : ""}<span>${esc(g.name)}</span></div></li>`;
 }
 
+/** Each one is [title, games, key]. Only the ones with a key can be arranged by hand. */
 function sections() {
   const q = plain($("#q").value.trim());
   const seen = games.filter(g => showHidden || !isHidden(g));
   if (q) return [[null, seen.filter(g => plain(g.name).includes(q) || plain(sourceName(g.source)).includes(q)).sort(byName)]];
-  const pool = tab === "all" ? seen : seen.filter(g => g.source === tab);
-  if (cfg.sort === "az") return [[null, pool.slice().sort(byName)]];
-  if (cfg.sort === "recent") return [[null, pool.slice().sort(byLast)]];
-  if (tab !== "all") return [[sourceName(tab), pool.slice().sort(byLast)]];
+  // Hidden games, while they are shown, stand on a shelf of their own and on no other.
+  const here = tab === "all" ? seen : seen.filter(g => g.source === tab);
+  const secret = arrange("hidden", here.filter(isHidden)), pool = here.filter(g => !isHidden(g));
+  const out = [[T.hiddenGames, secret, "hidden"]];
+  const rest = secret.length ? tab === "all" ? T.all : sourceName(tab) : null;
+  if (cfg.sort === "az") return [...out, [rest, pool.sort(byName)]];
+  if (cfg.sort === "recent") return [...out, [rest, pool.sort(byLast)]];
+  if (tab !== "all") return [...out, [sourceName(tab), arrange(tab, pool, byLast), tab]];
 
-  const out = [], lately = Date.now() / 1000 - 30 * 86400;
+  const lately = Date.now() / 1000 - 30 * 86400;
   out.push([T.playedLately, pool.filter(g => lastOf(g) > lately).sort(byLast).slice(0, columns())]);
   const placed = new Set();
-  const shelf = (title, list) => { list.forEach(g => placed.add(g.id)); out.push([title, list.sort(byName)]); };
-  shelf(T.favorites, pool.filter(g => has(cfg.favorites, g.id)));
-  for (const [name, ids] of Object.entries(cfg.shelves)) shelf(name, pool.filter(g => has(ids, g.id)));
-  for (const s of SOURCES) out.push([sourceName(s), pool.filter(g => g.source === s && !placed.has(g.id)).sort(byName)]);
+  const shelf = (title, key, list) => { list.forEach(g => placed.add(g.id)); out.push([title, arrange(key, list), key]); };
+  shelf(T.favorites, "favorites", pool.filter(g => has(cfg.favorites, g.id)));
+  for (const [name, ids] of Object.entries(cfg.shelves)) shelf(name, "shelf:" + name, pool.filter(g => has(ids, g.id)));
+  for (const s of SOURCES) out.push([sourceName(s), arrange(s, pool.filter(g => g.source === s && !placed.has(g.id))), s]);
   return out;
 }
 const columns = () => Math.max(1, Math.floor(($("#wall").clientWidth + 34) / (cfg.size + 34)));
 
 function render(enter) {
+  if (drag) { drag.late = true; return; }
   const seen = games.filter(g => showHidden || !isHidden(g));
   const present = SOURCES.filter(s => seen.some(g => g.source === s));
   if (tab !== "all" && !present.includes(tab)) tab = "all";
@@ -249,13 +260,14 @@ function render(enter) {
   const list = sections().filter(s => s[1].length);
   let n = 0;
   wall.className = enter ? "enter" : "";
-  wall.innerHTML = list.map(([title, gs]) => `<section class="shelf">${title ? `<h2>${esc(title)}<small>${T.count(gs.length)}</small></h2>` : ""}<ul class="row">${gs.map(g => item(g, n++)).join("")}</ul></section>`).join("");
+  wall.innerHTML = list.map(([title, gs, key]) => `<section class="shelf">${title ? `<h2>${esc(title)}<small>${T.count(gs.length)}</small>${has(launchers, key) ? `<button class="visit" data-launcher="${key}" title="${esc(T.visit(sourceName(key)))}">${T.goLauncher}</button>` : ""}</h2>` : ""}<ul class="row"${key ? ` data-key="${esc(key)}"` : ""}>${gs.map(g => item(g, n++, q)).join("")}</ul></section>`).join("");
   if (!list.length && lastScan) {
     wall.innerHTML = q
       ? `<div class="empty"><b>${esc(T.noMatch(q))}</b>${T.noMatchTip}<button class="btn" data-do="clear">${T.clear}</button></div>`
       : `<div class="empty"><b>${T.empty}</b>${T.emptyTip}<button class="btn" data-do="add">${icon("add")}${T.addGame}</button></div>`;
   }
   glow();
+  paintUpdates();
 }
 /** The light or shadow below each board: one strip per row. */
 function glow() {
@@ -276,12 +288,13 @@ function scan(loud) {
   if (scanning) return scanning;
   return scanning = (async () => {
     try {
-      const found = await invoke("games");
-      const first = !lastScan, changed = JSON.stringify(found) !== JSON.stringify(games);
-      games = found; lastScan = Date.now();
+      const [found, there] = await Promise.all([invoke("games", { labels: [T.coverFile, T.wideFile] }), invoke("launchers").catch(() => null)]);
+      const first = !lastScan, changed = JSON.stringify([found, there || []]) !== JSON.stringify([games, launchers]);
+      games = found; launchers = there || []; lastScan = Date.now();
       if (first || changed) render(first);
       if (loud) toast(T.scanned(games.length));
       covers();
+      lookForUpdates();
     } catch (e) { console.error(e); toast(T.scanFailed); lastScan ||= Date.now(); }
     finally { scanning = null; }
   })();
@@ -298,6 +311,7 @@ async function covers() {
       if (!n || i < 0) continue;
       games[i] = n;
       if (n.cover !== g.cover) document.querySelectorAll(`.item[data-id="${CSS.escape(g.id)}"] .case`).forEach(c => c.innerHTML = box(n));
+      paintUpdates();
     }
   };
   await Promise.all([work(), work(), work()]);
@@ -308,25 +322,38 @@ async function covers() {
 async function play(g) {
   try {
     // Waiting for the answer can take some seconds; the message and minimizing do not wait.
-    const opening = invoke("launch", { id: g.id, direct: cfg.directFirst && cfg.direct[g.id] !== false, close: cfg.closeSteam });
-    toast(T.opening(g.name));
-    const early = cfg.after === "minimize" && setTimeout(() => win.minimize(), 700);
+    const opening = invoke("launch", { id: g.id, direct: cfg.directFirst && cfg.direct[g.id] !== false, close: cfg.closeSteam, back: afterOpening() === "hide" });
+    // Steam updates a game before opening it: OpenRack waits to show that.
+    const first = g.source === "steam" && updateOf(g);
+    const aside = ["hide", "minimize"].includes(cfg.after) && !first;
+    toast(first ? T.updatingFirst(g.name) : T.opening(g.name));
+    const early = aside && setTimeout(stepAside, 700);
     let alone;
     try { alone = await opening; } catch (e) { clearTimeout(early); throw e; }
     if (alone !== null) cfg.direct[g.id] = alone;
     cfg.played[g.id] = Math.floor(Date.now() / 1000);
     await flush();
-    if (cfg.after === "close") setTimeout(() => win.close(), 700);
+    if (first) watchUpdate(g);
+    else if (cfg.after === "close") setTimeout(() => invoke("quit"), 700);
     setTimeout(() => current ? openDetail(current, true) : render(), 1200);
   } catch (e) { console.error(e); toast(T.failed(g.name)); }
 }
-async function changeCover(g, reset) {
+/** Only Windows has the icon to hide in. */
+const afterOpening = () => cfg.after === "hide" && !onWindows ? "minimize" : cfg.after;
+/** What Settings says to do with the window once a game opens. */
+async function stepAside() {
+  const what = afterOpening();
+  if (what === "hide") invoke("step_aside");
+  if (what === "minimize") win.minimize();
+  if (what === "close") { if (saving) await flush(); invoke("quit"); }
+}
+async function changePicture(g, background, reset) {
   let path = null;
   if (!reset) {
     path = await dialog.open({ filters: [{ name: T.pictures, extensions: ["png", "jpg", "jpeg", "webp", "gif", "avif"] }] });
     if (!path) return;
   }
-  try { await invoke("set_cover", { id: g.id, path }); } catch (e) { console.error(e); return toast(T.badCover); }
+  try { await invoke("set_cover", { id: g.id, background, path, label: background ? T.wideFile : T.coverFile }); } catch (e) { console.error(e); return toast(T.badCover); }
   await rescan();
 }
 async function rescan() {
@@ -376,17 +403,34 @@ function facts(g) {
   if (canDirect(g) && cfg.directFirst && g.id in cfg.direct) f.push([T.opens, cfg.direct[g.id] ? T.alone : T.withLauncher(sourceName(g.source))]);
   return f.map(([k, v]) => `<span>${k} <b>${esc(v)}</b></span>`).join("");
 }
+function awards(g) {
+  if (!g.achievements) return "";
+  const [n, all] = g.achievements;
+  return `<div class="awards${n === all ? " all" : ""}" style="--done:${n / all * 100}%">${icon("trophy")}<span>${T.awards(n, all)}</span><i></i></div>`;
+}
+/** Steam writes them down when a game ends, so the open page asks again. */
+async function lookAtAwards() {
+  const g = current && find(current);
+  if (g?.source !== "steam") return;
+  const now = await invoke("achievements", { id: g.id }).catch(() => null);
+  if (!now || String(now) === String(g.achievements)) return;
+  g.achievements = now;
+  if (current !== g.id) return;
+  $("#detail .awards")?.remove();
+  $("#detail .facts").insertAdjacentHTML("afterend", awards(g));
+}
 function detailHtml(g) {
   const fav = has(cfg.favorites, g.id), hid = isHidden(g), art = g.hero || g.cover || g.icon;
-  const custom = g.cover && /[\\/]covers[\\/]/.test(g.cover);
   const b = (act, ic, t, pressed) => `<button class="btn sq" data-act="${act}" title="${t}" aria-label="${t}"${pressed === undefined ? "" : ` aria-pressed="${pressed}"`}>${icon(ic)}</button>`;
-  return `<div id="hero">${art ? `<img class="${g.hero ? "" : "soft"}" src="${src(art)}" alt="">` : ""}</div>
+  return `<div id="hero">${art ? `<img class="${g.hero ? "" : "soft wait"}" src="${src(art)}" alt="">` : ""}</div>
     <button id="back" class="btn" data-act="back">${icon("arrow_back")}${T.back}</button>
+    ${beside(-1) ? stepButton(-1) + stepButton(1) : ""}
     <div class="sheet"><div class="big"><div class="case">${box(g)}</div></div>
-    <div class="info"><h1 id="dName">${esc(g.name)}</h1><div class="facts">${facts(g)}</div>
+    <div class="info"><h1 id="dName">${esc(g.name)}</h1><div class="facts">${facts(g)}</div>${awards(g)}
+      <div class="update" hidden><span></span><i></i><button class="btn sm" data-act="downloads">${T.downloads}</button></div>
       <div class="acts"><button class="btn play" data-act="play">${icon("play")}${T.play}</button>
         ${b("fav", fav ? "star_on" : "star", fav ? T.unfavorite : T.favorite, fav)}${g.dir ? b("folder", "folder_open", T.folder) : ""}
-        ${b("cover", "image", T.cover)}${custom ? b("reset", "refresh", T.resetCover) : ""}
+        ${b("pictures", "image", T.changePictures)}
         ${canDirect(g) && cfg.directFirst ? b("direct", "bolt", cfg.direct[g.id] === false ? T.tryAlone : T.useLauncher(sourceName(g.source)), cfg.direct[g.id] !== false) : ""}
         ${b("hide", hid ? "visibility" : "visibility_off", hid ? T.show : T.hide)}${g.source === "manual" ? b("remove", "close", T.remove) : ""}</div>
       <div class="own"><span>${T.shelves}</span>${Object.entries(cfg.shelves).map(([n, ids]) => `<button data-shelf="${esc(n)}" aria-pressed="${has(ids, g.id)}">${esc(n)}</button>`).join("")}
@@ -394,10 +438,45 @@ function detailHtml(g) {
     </div></div>`;
 }
 let fromCase = null;
+/** The case next to the open one, as they stand on the shelves, going around at the ends. */
+function beside(by) {
+  const all = [...document.querySelectorAll("#wall .item")];
+  // The shelves may have been drawn again behind the page.
+  let i = all.indexOf(fromCase);
+  if (i < 0) i = all.findIndex(c => c.dataset.id === current);
+  for (let n = 1; n < all.length; n++) {
+    const c = all[(i + by * n + all.length * n) % all.length];
+    if (c.dataset.id !== current) return c;
+  }
+  return null;
+}
+function stepButton(by) {
+  const t = `${by < 0 ? T.previous : T.next}: ${esc(find(beside(by).dataset.id).name)}`;
+  return `<button class="step ${by < 0 ? "left" : "right"}" data-act="${by < 0 ? "previous" : "next"}" title="${t}" aria-label="${t}">${icon(by < 0 ? "chevron_left" : "chevron_right")}</button>`;
+}
+let stepping = 0;
+/** From one game to the next without going back to the shelves. */
+async function step(by) {
+  const to = beside(by), d = $("#detail");
+  if (!to) return;
+  closePop();
+  const button = document.activeElement?.dataset?.act, mine = ++stepping;
+  root.dataset.step = by < 0 ? "left" : "right";
+  // Now, not when the picture changes, so that pressing fast does not lose steps.
+  fromCase = to; current = to.dataset.id;
+  await transition(() => {
+    if (!current) return;
+    d.innerHTML = detailHtml(find(current)); d.scrollTop = 0;
+    paintUpdates();
+    // The keyboard stays on the arrow that was pressed.
+    (["previous", "next"].includes(button) ? d.querySelector(`[data-act=${button}]`) : d.querySelector(".play")).focus({ focusVisible: false });
+  });
+  if (mine === stepping) delete root.dataset.step;
+}
 function openDetail(id, quiet) {
   const g = find(id), d = $("#detail");
   if (!g) return closeDetail();
-  if (quiet) { d.innerHTML = detailHtml(g); d.querySelector("#hero img")?.style.setProperty("animation", "none"); return; }
+  if (quiet) { d.innerHTML = detailHtml(g); d.querySelector("#hero img")?.style.setProperty("animation", "none"); paintUpdates(); return; }
   closePop();
   current = id;
   const small = fromCase = document.activeElement?.closest?.(".item") || document.querySelector(`.item[data-id="${CSS.escape(id)}"]`);
@@ -406,6 +485,7 @@ function openDetail(id, quiet) {
   return transition(() => {
     if (face) face.style.viewTransitionName = "";
     d.innerHTML = detailHtml(g); d.hidden = false; d.scrollTop = 0;
+    paintUpdates(); lookAtAwards();
     $("#main").inert = true;
     d.querySelector(".big .face").style.viewTransitionName = "case";
     d.querySelector(".play").focus({ focusVisible: false });
@@ -424,13 +504,14 @@ function closeDetail() {
     render(); $("#main").scrollTop = top;
     const all = document.querySelectorAll(`.item[data-id="${CSS.escape(id)}"]`);
     back = all[wasIn] || all[0];
+    back?.scrollIntoView({ block: "nearest" });
     back?.querySelector(".case").focus({ preventScroll: true, focusVisible: false });
     const f = back?.querySelector(".face");
     if (f) f.style.viewTransitionName = "case";
   }).then(() => back?.querySelector(".face").style.removeProperty("view-transition-name"));
 }
 function act(name, g) {
-  ({ back: closeDetail, play: () => play(g), fav: () => setFavorite(g), folder: () => openFolder(g), cover: () => changeCover(g), reset: () => changeCover(g, true), hide: () => setHidden(g), remove: () => removeManual(g), direct: () => setDirect(g), details: () => openDetail(g.id) })[name]();
+  ({ back: closeDetail, play: () => play(g), fav: () => setFavorite(g), folder: () => openFolder(g), pictures: () => pictures(g), previous: () => step(-1), next: () => step(1), downloads: () => invoke("open_downloads").catch(() => toast(T.failed("Steam"))), cover: () => changePicture(g, false), wide: () => changePicture(g, true), resetCover: () => changePicture(g, false, true), resetWide: () => changePicture(g, true, true), where: () => invoke("show_picture", { id: g.id }).catch(() => toast(T.noImage)), hide: () => setHidden(g), remove: () => removeManual(g), direct: () => setDirect(g), details: () => openDetail(g.id) })[name]();
 }
 
 /* Hidden games and their password */
@@ -440,13 +521,14 @@ function setShowHidden(on) {
   if (!on && current && isHidden(find(current))) return closeDetail();
   if (!current) render();
 }
-/** A small form: fields are [name, label, autocomplete]. `done` returns an error text, or nothing when it is ready. */
-function ask(title, note, fields, action, done) {
-  showPop("ask", `<form><b>${title}</b>${note ? `<p>${note}</p>` : ""}${fields.map(([n, t, a]) => `<label>${t}<input type="password" name="${n}" autocomplete="${a}" maxlength="200"></label>`).join("")}<p class="bad" role="alert"></p><div class="acts"><button class="btn play sm">${action}</button><button type="button" class="btn sm">${T.cancel}</button></div></form>`, innerWidth / 2, 74);
+/** A small form: fields are [name, label, autocomplete]. `done` returns an error text, or nothing when it is ready. `lost` adds the way out for a forgotten password. */
+function ask(title, note, fields, action, done, lost) {
+  showPop("ask", `<form><b>${title}</b>${note ? `<p>${note}</p>` : ""}${fields.map(([n, t, a]) => `<label>${t}<input type="password" name="${n}" autocomplete="${a}" maxlength="200"></label>`).join("")}<p class="bad" role="alert"></p><div class="acts"><button class="btn play sm">${action}</button><button type="button" class="btn sm">${T.cancel}</button></div>${lost ? `<button type="button" class="lost">${T.lost}</button>` : ""}</form>`, innerWidth / 2, 74);
   const p = $("#pop"), f = p.querySelector("form");
   p.style.left = (innerWidth - p.offsetWidth) / 2 + "px";
   f.querySelector("input").focus();
-  f.querySelector("[type=button]").onclick = closePop;
+  f.querySelector(".acts [type=button]").onclick = closePop;
+  if (lost) f.querySelector(".lost").onclick = lostPassword;
   f.onsubmit = async e => {
     e.preventDefault();
     const b = f.querySelector(".play");
@@ -466,10 +548,31 @@ function revealHidden() {
   ask(T.hiddenGames, "", [["password", T.passwordField, "current-password"]], T.reveal, async v => {
     if (!await invoke("check_password", { password: v.password })) return T.wrong;
     setShowHidden(true);
+  }, true);
+}
+/** Windows Hello lets its owner set a new password. Without it, only the steps to remove it by hand. */
+async function lostPassword() {
+  const f = $("#pop form"), { hello, file } = await invoke("forgot_password");
+  if (!f.isConnected || $("#pop").hidden) return;
+  if (!hello) {
+    showPop("ask", `<div class="steps"><b>${T.lost}</b><p>${T.byHand}</p><ol>${T.steps.map(s => `<li>${s}</li>`).join("")}</ol><code>${esc(file)}</code><p>${T.nothingLost}</p><div class="acts"><button class="btn sm">${T.close}</button></div></div>`, innerWidth / 2, 74);
+    const p = $("#pop"), b = p.querySelector("button");
+    p.style.left = (innerWidth - p.offsetWidth) / 2 + "px";
+    b.onclick = closePop; b.focus();
+    return;
+  }
+  ask(T.lost, T.helloNote, NEW_PASSWORD(), T.save, async v => {
+    if (v.new !== v.again) return T.different;
+    if (!v.new) return T.writeOne;
+    if (!await invoke("reset_password", { new: v.new, why: T.helloWhy })) return T.helloNo;
+    locked = true;
+    setShowHidden(false);
+    toast(T.passwordSaved);
   });
 }
+const NEW_PASSWORD = () => [["new", T.newPassword, "new-password"], ["again", T.again, "new-password"]];
 function editPassword() {
-  const fields = [["new", T.newPassword, "new-password"], ["again", T.again, "new-password"]];
+  const fields = NEW_PASSWORD();
   if (locked) fields.unshift(["current", T.currentPassword, "current-password"]);
   ask(T.password, locked ? T.emptyRemoves : T.forget, fields, T.save, async v => {
     if (v.new !== v.again) return T.different;
@@ -478,16 +581,36 @@ function editPassword() {
     locked = !!v.new;
     setShowHidden(false);
     toast(locked ? T.passwordSaved : T.passwordRemoved);
-  });
+  }, locked);
 }
 // With a password, leaving the window hides them again.
 document.addEventListener("visibilitychange", () => { if (document.hidden && locked && showHidden) setShowHidden(false); });
 
+/* The icon next to the clock */
+function putTray() {
+  if (onWindows) invoke("tray", { on: cfg.tray, open: T.openApp, quit: T.quit }).catch(console.error);
+}
+/** The window went to the icon, or came back from it. */
+async function onTucked(on) {
+  tucked = on;
+  if (on) {
+    watching = null;
+    if (showHidden) setShowHidden(false); else closePop();
+    if (saving) flush();
+    return;
+  }
+  locked = await invoke("has_password").catch(() => true);
+  themesChanged();
+  lookForUpdates();
+  if (cfg.updates && Date.now() - lastCheck > 6 * 3600e3) checkUpdate();
+}
+
 /* New versions */
-let newVersion = "", updating = false;
+let newVersion = "", updating = false, lastCheck = 0;
 /** Asks for a new version. `loud` also tells when there is none, or when it could not be asked. */
 async function checkUpdate(loud) {
   if (updating) return;
+  lastCheck = Date.now();
   try {
     newVersion = await invoke("check_update") || "";
     if (newVersion) updateBar(); else if (loud) toast(T.upToDate);
@@ -579,8 +702,8 @@ function settingsHtml() {
   const row = (t, c, note) => `<label class="opt"><span>${t}${note ? `<small>${note}</small>` : ""}</span>${c}</label>`;
   return row(T.language, pick("lang", [["", T.system], ["es", "Español"], ["en", "English"], ["fr", "Français"]]))
     + row(T.caseSize, `<input type="range" data-k="size" min="110" max="230" step="6" value="${cfg.size}">`)
-    + row(T.after, pick("after", [["minimize", T.minimizeIt], ["close", T.closeIt], ["none", T.nothing]]))
-    + (onWindows ? row(T.noLauncher, sw("directFirst"), T.noLauncherNote) + row(T.closeSteam, sw("closeSteam"), T.closeSteamNote) : "")
+    + row(T.after, pick("after", [...(onWindows ? [["hide", T.hideIt]] : []), ["minimize", T.minimizeIt], ["close", T.closeIt], ["none", T.nothing]]))
+    + (onWindows ? row(T.noLauncher, sw("directFirst"), T.noLauncherNote) + row(T.closeSteam, sw("closeSteam"), T.closeSteamNote) + row(T.tray, sw("tray"), T.trayNote) : "")
     + row(T.motion, sw("motion")) + row(T.online, sw("online"), T.onlineNote) + (onWindows ? row(T.updates, sw("updates"), T.updatesNote(version)) : "") + (locked || showHidden || games.some(isHidden) ? row(T.hiddenGames, `<button class="btn sm" data-do="hidden">${showHidden ? T.hide : T.reveal}</button>`, T.hiddenNote) : "")
     + row(T.password, `<button class="btn sm" data-do="password">${locked ? T.change : T.set}</button>`, T.passwordNote)
     + `<div class="acts"><button class="btn" data-do="add">${icon("add")}${T.addGame}</button><button class="btn" data-do="rescan">${icon("refresh")}${T.rescan}</button>${onWindows ? `<button class="btn" data-do="update">${icon("download")}${T.checkNow}</button>` : ""}</div>`;
@@ -590,19 +713,36 @@ function changed(e) {
   if (!k) return;
   cfg[k] = e.target.type === "checkbox" ? e.target.checked : k === "size" ? +e.target.value : e.target.value;
   save(); applyLook();
+  if (k === "lang" || k === "tray") putTray();
   if (k === "lang") { $("#pop").innerHTML = settingsHtml(); if (!$("#update").hidden) updateBar(); }
   if (k === "updates" && cfg.updates) checkUpdate();
   if (k === "online") covers();
   current ? openDetail(current, true) : render();
 }
-function menu(g, x, y) {
+function menu(g, x, y, key) {
   const fav = has(cfg.favorites, g.id), hid = isHidden(g);
-  const list = [["play", "play", T.play], ["details", "shelves", T.details], ["fav", fav ? "star_on" : "star", fav ? T.unfavorite : T.favorite], ["cover", "image", T.cover]];
+  const list = [["play", "play", T.play], ["details", "shelves", T.details], ["fav", fav ? "star_on" : "star", fav ? T.unfavorite : T.favorite], ["cover", "image", T.cover], ["wide", "image", T.wide]];
   if (g.dir) list.push(["folder", "folder_open", T.folder]);
   list.push(["hide", hid ? "visibility" : "visibility_off", hid ? T.show : T.hide]);
-  showPop("menu", list.map(([a, i, t]) => `<button data-act="${a}">${icon(i)}${t}</button>`).join(""), x, y);
-  $("#pop").querySelectorAll("[data-act]").forEach(b => b.onclick = () => { closePop(); act(b.dataset.act, g); });
+  if (cfg.order[key]) list.push(["unsort", "refresh", T.unsort]);
+  showPop("menu", menuHtml(list), x, y);
+  menuActs(g, key);
+}
+const menuHtml = list => list.map(([a, i, t]) => `<button data-act="${a}">${icon(i)}${t}</button>`).join("");
+function menuActs(g, key) {
+  $("#pop").querySelectorAll("[data-act]").forEach(b => b.onclick = () => { closePop(); if (b.dataset.act === "unsort") { delete cfg.order[key]; save(); render(); } else act(b.dataset.act, g); });
   $("#pop button").focus({ focusVisible: false });
+}
+/** The cover and the wide picture behind the page are chosen apart. */
+function pictures(g) {
+  const mine = p => p && /[\\/]covers[\\/]/.test(p), from = $("#detail [data-act=pictures]");
+  if (popFrom === from) return closePop();
+  const list = [["cover", "image", T.cover], ["wide", "image", T.wide]];
+  if (mine(g.cover)) list.push(["resetCover", "refresh", T.resetCover]);
+  if (mine(g.hero)) list.push(["resetWide", "refresh", T.resetWide]);
+  if (mine(g.cover) || mine(g.hero)) list.push(["where", "folder_open", T.whereImages]);
+  under(from, "menu", menuHtml(list));
+  menuActs(g);
 }
 function doIt(name) {
   if (name === "clear") { $("#q").value = ""; render(); $("#q").focus(); }
@@ -621,7 +761,9 @@ $("#wMin").onclick = () => win.minimize();
 $("#wMax").onclick = () => win.toggleMaximize();
 $("#wX").onclick = async () => { if (saving) await flush(); win.close(); };
 $("#bTheme").onclick = themes;
-$("#bSet").onclick = e => under(e.currentTarget, "set", settingsHtml());
+$("#bSet").onclick = e => {
+  under(e.currentTarget, "set", settingsHtml());
+};
 $("#pop").addEventListener("input", changed);
 $("#pop").addEventListener("change", e => { if ("share" in e.target.dataset) shareTheme(e.target.checked); });
 $("#pop").addEventListener("input", e => {
@@ -648,7 +790,13 @@ $("#nav").onclick = e => {
   render(true);
   document.querySelector(`[data-${key}="${val}"]`)?.focus({ focusVisible: false });
 };
+async function visit(source) {
+  toast(T.opening(sourceName(source)));
+  try { await invoke("open_launcher", { source }); } catch (e) { console.error(e); toast(T.failed(sourceName(source))); }
+}
 $("#wall").onclick = e => {
+  const l = e.target.closest("[data-launcher]");
+  if (l) return visit(l.dataset.launcher);
   const it = e.target.closest(".item"), g = it && find(it.dataset.id);
   if (!g) return;
   if (e.target.closest(".go")) play(g);
@@ -660,10 +808,17 @@ $("#detail").onclick = e => {
   if (s) {
     const ids = cfg.shelves[s.dataset.shelf];
     toggle(ids, g.id);
-    if (!ids.length) delete cfg.shelves[s.dataset.shelf];
+    if (!ids.length) { delete cfg.shelves[s.dataset.shelf]; delete cfg.order["shelf:" + s.dataset.shelf]; }
     save(); openDetail(current, true);
   }
 };
+// Without a wide picture of its own, a wide cover does as background; an upright one is only a wash of color.
+$("#detail").addEventListener("load", e => {
+  const i = e.target;
+  if (!i.matches("#hero img.wait")) return;
+  i.classList.toggle("soft", i.naturalWidth < 1000 || i.naturalWidth < i.naturalHeight * 1.2);
+  i.classList.remove("wait");
+}, true);
 $("#detail").addEventListener("pointermove", e => {
   const c = $("#detail .big .case");
   if (!c || !cfg.motion) return;
@@ -678,11 +833,12 @@ document.addEventListener("contextmenu", e => {
   if (e.target.matches("input")) return;
   e.preventDefault();
   const it = e.target.closest(".item");
-  if (it) menu(find(it.dataset.id), e.clientX, e.clientY);
+  if (it && !drag) menu(find(it.dataset.id), e.clientX, e.clientY, it.parentElement.dataset.key);
 });
 document.addEventListener("keydown", e => {
   const typing = e.target.matches("input:not([type=checkbox], [type=range]), select");
   if (e.key === "Escape") {
+    if (drag) return drop(false);
     if (!$("#pop").hidden) closePop();
     else if (current) closeDetail();
     else if ($("#q").value) { $("#q").value = ""; render(); }
@@ -705,7 +861,9 @@ document.addEventListener("keydown", e => {
     const b = [...document.querySelectorAll("#pop button")], i = b.indexOf(document.activeElement);
     return b[(i + (e.key === "ArrowDown" ? 1 : -1) + b.length) % b.length].focus();
   }
+  if (current && $("#pop").hidden && ["ArrowLeft", "ArrowRight"].includes(e.key) && !e.altKey) { e.preventDefault(); return step(e.key === "ArrowLeft" ? -1 : 1); }
   if (current || !$("#pop").hidden) return;
+  if (e.altKey && ["ArrowLeft", "ArrowRight"].includes(e.key)) { e.preventDefault(); return nudge(e.key === "ArrowLeft" ? -1 : 1); }
   if (e.key.startsWith("Arrow")) { e.preventDefault(); return move(e.key); }
   // Typing anywhere starts a search.
   if (e.key.length === 1 && e.key !== " " && !e.ctrlKey && !e.altKey && !e.metaKey) $("#q").focus();
@@ -737,9 +895,10 @@ addEventListener("focus", () => { if (lastScan && Date.now() - lastScan > 15000)
   delete cfg.showHidden;
   [locked] = await Promise.all([invoke("has_password").catch(() => true), loadThemes()]);
   window.__TAURI__.event?.listen("themes", themesChanged);
+  window.__TAURI__.event?.listen("tucked", e => onTucked(e.payload));
   paintScene();
   delete cfg.noLauncher; // before 0.3.3, when going without the launcher was the default
-  applyLook(); render(); await scan();
+  applyLook(); putTray(); render(); await scan();
   version = await window.__TAURI__.app?.getVersion().catch(() => "") || "";
   if (onWindows && cfg.updates) checkUpdate();
 })();

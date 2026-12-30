@@ -30,11 +30,15 @@ pub fn change(file: &Path, current: &str, new: &str) -> Result<bool, String> {
         }
         return Ok(true);
     }
+    set(file, new).map(|_| true)
+}
+
+/// Saves a new password without asking for the old one: whoever calls this has already checked who it is.
+pub fn set(file: &Path, new: &str) -> Result<(), String> {
     let salt = SaltString::generate(&mut OsRng);
     let hash = Argon2::default().hash_password(new.as_bytes(), &salt).map_err(|e| e.to_string())?;
     std::fs::create_dir_all(file.parent().unwrap()).map_err(|e| e.to_string())?;
-    std::fs::write(file, hash.to_string()).map_err(|e| e.to_string())?;
-    Ok(true)
+    std::fs::write(file, hash.to_string()).map_err(|e| e.to_string())
 }
 
 #[cfg(test)]
@@ -53,6 +57,8 @@ mod tests {
         // A damaged file keeps the games hidden.
         std::fs::write(&f, "broken").unwrap();
         assert!(!matches(&f, "tres"));
+        set(&f, "cuatro").unwrap();
+        assert!(matches(&f, "cuatro") && !matches(&f, "tres"));
         std::fs::remove_file(&f).unwrap();
     }
 }

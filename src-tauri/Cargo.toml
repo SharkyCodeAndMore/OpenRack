@@ -1,6 +1,6 @@
 [package]
 name = "openrack"
-version = "0.8.2"
+version = "0.8.3"
 edition = "2021"
 license = "MIT"
 description = "One light shelf for the games of every launcher"
@@ -26,8 +26,11 @@ zip = { version = "9", default-features = false, features = ["deflate-flate2"] }
 argon2 = { version = "0.5", features = ["std"] }
 
 [target.'cfg(windows)'.dependencies]
+tauri = { version = "2", features = ["protocol-asset", "tray-icon"] }
 tauri-plugin-updater = { version = "2", default-features = false, features = ["native-tls"] }
-windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_System_Diagnostics_ToolHelp", "Win32_System_Threading", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_System_Diagnostics_ToolHelp", "Win32_System_Threading", "Win32_System_Com", "Win32_UI_Shell", "Win32_UI_Shell_Common", "Win32_UI_WindowsAndMessaging"] }
+windows = { version = "0.62", features = ["Security_Credentials_UI", "Win32_Foundation", "Win32_System_WinRT"] }
+windows-future = "0.3"
 
 [profile.release]
 opt-level = "s"

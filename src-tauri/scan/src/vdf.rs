@@ -99,9 +99,61 @@ pub fn parse(s: &str) -> Node {
     Node::Map(stack.pop().unwrap().1)
 }
 
+/// The binary form of the same thing. None when the file is damaged.
+pub fn binary(b: &[u8]) -> Option<Node> {
+    fn take<'a>(b: &mut &'a [u8], n: usize) -> Option<&'a [u8]> {
+        let (a, rest) = b.split_at_checked(n)?;
+        *b = rest;
+        Some(a)
+    }
+    fn text(b: &mut &[u8]) -> Option<String> {
+        let s = take(b, b.iter().position(|c| *c == 0)?)?;
+        take(b, 1)?;
+        Some(String::from_utf8_lossy(s).into_owned())
+    }
+    let mut b = b;
+    let mut stack: Vec<(String, Vec<(String, Node)>)> = vec![(String::new(), Vec::new())];
+    while let Some(kind) = take(&mut b, 1) {
+        if kind[0] == 8 {
+            if stack.len() == 1 {
+                break;
+            }
+            let (k, m) = stack.pop()?;
+            stack.last_mut()?.1.push((k, Node::Map(m)));
+            continue;
+        }
+        let key = text(&mut b)?;
+        let value = match kind[0] {
+            0 => {
+                stack.push((key, Vec::new()));
+                continue;
+            }
+            1 => text(&mut b)?,
+            2 => i32::from_le_bytes(take(&mut b, 4)?.try_into().ok()?).to_string(),
+            3 => f32::from_le_bytes(take(&mut b, 4)?.try_into().ok()?).to_string(),
+            4 | 6 => u32::from_le_bytes(take(&mut b, 4)?.try_into().ok()?).to_string(),
+            7 | 10 => u64::from_le_bytes(take(&mut b, 8)?.try_into().ok()?).to_string(),
+            _ => return None,
+        };
+        stack.last_mut()?.1.push((key, Node::Text(value)));
+    }
+    (stack.len() == 1).then(|| Node::Map(stack.remove(0).1))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn binary_form() {
+        let file = b"\0a\0\x01name\0Game\0\x02n\0\xff\xff\xff\xff\x08\x08";
+        let n = binary(file).unwrap();
+        assert_eq!((n.at(&["a"]).unwrap().text("name"), n.at(&["a"]).unwrap().text("n")), (Some("Game"), Some("-1")));
+        for cut in 1..file.len() - 1 {
+            assert!(binary(&file[..cut]).is_none(), "{cut}");
+        }
+        assert!(binary(b"\x55a\0").is_none());
+    }
 
     #[test]
     fn nested_and_escaped() {

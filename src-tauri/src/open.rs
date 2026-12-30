@@ -49,6 +49,38 @@ pub fn folder(dir: &Path) -> io::Result<()> {
     shell(dir.as_os_str(), &[], None)
 }
 
+/// Opens the folder of these files, with them selected. They have to be in the same one.
+#[cfg(windows)]
+pub fn files(paths: &[std::path::PathBuf]) -> io::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::{System::Com::*, UI::Shell::*};
+    let folder = paths.first().and_then(|p| p.parent()).ok_or(io::ErrorKind::NotFound)?;
+    let place = |p: &Path| unsafe { ILCreateFromPathW(p.as_os_str().encode_wide().chain([0]).collect::<Vec<u16>>().as_ptr()) };
+    unsafe {
+        let com = CoInitializeEx(std::ptr::null(), COINIT_APARTMENTTHREADED as u32) >= 0;
+        let all: Vec<_> = std::iter::once(folder).chain(paths.iter().map(|p| p.as_path())).map(place).collect();
+        let r = if all.iter().any(|p| p.is_null()) {
+            Err(io::ErrorKind::NotFound.into())
+        } else {
+            let items: Vec<_> = all[1..].iter().map(|p| ILFindLastID(*p) as *const _).collect();
+            match SHOpenFolderAndSelectItems(all[0], items.len() as u32, items.as_ptr(), 0) {
+                0 => Ok(()),
+                e => Err(io::Error::from_raw_os_error(e)),
+            }
+        };
+        all.into_iter().filter(|p| !p.is_null()).for_each(|p| ILFree(p));
+        if com {
+            CoUninitialize();
+        }
+        r
+    }
+}
+
+#[cfg(not(windows))]
+pub fn files(paths: &[std::path::PathBuf]) -> io::Result<()> {
+    folder(paths.first().and_then(|p| p.parent()).ok_or(io::ErrorKind::NotFound)?)
+}
+
 #[cfg(not(windows))]
 fn spawn(mut c: std::process::Command) -> io::Result<()> {
     use std::process::Stdio;
