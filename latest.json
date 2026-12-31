@@ -1,9 +1,9 @@
 {
-  "version": "0.8.3",
+  "version": "0.9.0",
   "platforms": {
     "windows-x86_64": {
-      "url": "https://github.com/SharkyCodeAndMore/OpenRack/releases/download/v0.8.3/OpenRack-Setup-0.8.3.exe",
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRbTdacFlOanhGTjdoVS9VM3puTzdGSnV3Z3h3K1BZaWNlSVVNRThTbHNRaVk3Ny9HK045bTZuRmpsMG5pYlFhN0Zoem84VHErRGFjeUJsR0RQQWhPQnhpcmQ1OG4zQ3dzPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4NjU1ODg5CWZpbGU6T3BlblJhY2stU2V0dXAtMC44LjMuZXhlCXZlcnNpb246MC44LjMKZzBYeXMwMFRtYzM3cnFscjlqODlmdVZEeEg0TENFTS9ieVE2bTkweC9rYjFEOHliUGlBYm5KNjlYL2J1MDBQWVhoYWtHWWVTZTFmK0NWNkc3aUthQkE9PQo="
+      "url": "https://github.com/SharkyCodeAndMore/OpenRack/releases/download/v0.9.0/OpenRack-Setup-0.9.0.exe",
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRbTdacFlOanhGTjhIbWpGYlhTbi9YUnhFT1h2a3VTZElDSU4vejh5aDMvUXp4bWwvd1AwK1paWWhVUWZMYmx5b1QvcXIyNTZYdWtSMk5zeGxvRVRtNmVhNHZ5WU1uU1FNPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4NzU4NDI5CWZpbGU6T3BlblJhY2stU2V0dXAtMC45LjAuZXhlCXZlcnNpb246MC45LjAKcXFtL3JPNFQrQzZRK2h1b3JLUjcwc09xdXdrRGZOaStmY3JobkFJTlhwdmlhaVppWHBsbzNNbXc0K3NDd3dZTSthdE83aTF5eTdKNG1PZHlJb3pFRFE9PQo="
     }
   }
 }
