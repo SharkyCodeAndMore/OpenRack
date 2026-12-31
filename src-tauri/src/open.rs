@@ -44,6 +44,14 @@ pub fn launch(l: &Launch) -> io::Result<()> {
     }
 }
 
+/// `id` is the one of OpenRack, `steam:` and a number.
+#[cfg(windows)]
+pub fn update(id: &str) -> io::Result<()> {
+    let number = id.strip_prefix("steam:").filter(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())).ok_or(io::ErrorKind::InvalidInput)?;
+    let exe = installed(windows::steam_program()).ok_or(io::ErrorKind::NotFound)?;
+    shell(exe.as_ref(), &["-silent".into(), format!("steam://validate/{number}")], None)
+}
+
 #[cfg(windows)]
 pub fn folder(dir: &Path) -> io::Result<()> {
     shell(dir.as_os_str(), &[], None)

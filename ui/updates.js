@@ -12,7 +12,11 @@ async function lookForUpdates() {
   try {
     if (!tucked && !await win.isMinimized().catch(() => false)) {
       const now = await invoke("updates") || {};
-      if (JSON.stringify(now) !== JSON.stringify(updates)) { updates = now; paintUpdates(); }
+      if (JSON.stringify(now) !== JSON.stringify(updates)) {
+        const ids = u => Object.keys(u).sort().join(), other = ids(now) !== ids(updates);
+        updates = now;
+        if (other && !current) reshelve(); else paintUpdates();
+      }
       lookAtAwards();
     }
     finishWatching();
@@ -20,18 +24,45 @@ async function lookForUpdates() {
   clearTimeout(nextLook);
   nextLook = setTimeout(lookForUpdates, watching || Object.values(updates).some(u => u.state === "running") ? 1500 : 20000);
 }
+/** The shelf of updates changed: draws again without moving what the person is looking at, nor the keyboard. */
+function reshelve() {
+  const main = $("#main"), height = main.scrollHeight, top = main.scrollTop;
+  const on = document.activeElement?.closest?.(".item"), row = on?.closest(".row").dataset.key;
+  render();
+  if (top) main.scrollTop = top + main.scrollHeight - height;
+  if (on) (document.querySelector(`.row[data-key="${CSS.escape(row || "")}"] .item[data-id="${CSS.escape(on.dataset.id)}"] .case`) || document.querySelector(`.item[data-id="${CSS.escape(on.dataset.id)}"] .case`))?.focus({ preventScroll: true, focusVisible: false });
+}
 /** After pressing Play on a game with an update, OpenRack stays to show it and steps aside when it ends. */
-function watchUpdate(g) {
-  watching = { id: g.id, since: Date.now(), ran: false };
+function watchUpdate(g, only = false) {
+  watching = { id: g.id, since: Date.now(), ran: false, only };
   lookForUpdates();
+}
+/** Updates a game without opening it. */
+async function onlyUpdate(g) {
+  try {
+    await invoke("update_game", { id: g.id, close: cfg.closeSteam });
+    toast(T.updateAsked(g.name));
+    watchUpdate(g, true);
+    paintUpdates();
+  } catch (e) { console.error(e); toast(T.updateNotStarted(g.name)); }
 }
 function finishWatching() {
   if (!watching) return;
   const u = updates[watching.id];
   if (u?.state === "running") { watching.ran = true; return; }
-  if (!u) { watching = null; stepAside(); }
+  if (!u) {
+    const { id, only } = watching;
+    watching = null;
+    if (only) toast(T.updated(find(id)?.name || "")); else stepAside();
+  }
+  // Steam checks the whole game before updating only, and writes nothing down meanwhile: minutes in a big one.
   // It never started, or it was paused in Steam: nothing to wait for.
-  else if (watching.ran ? u.state === "paused" : Date.now() - watching.since > 90000) watching = null;
+  else if (watching.ran ? u.state === "paused" : Date.now() - watching.since > (watching.only ? 900000 : 90000)) {
+    const { id, only, ran } = watching;
+    watching = null;
+    if (only && !ran) toast(T.updateNotStarted(find(id)?.name || ""));
+    paintUpdates();
+  }
 }
 
 function updateText(u) {
@@ -62,8 +93,14 @@ function paintUpdates() {
   if (play.dataset.label !== label) { play.dataset.label = label; play.innerHTML = icon(u ? "download" : "play") + label; }
   play.disabled = u?.state === "running";
   if (!u) return;
-  row.querySelector("span").textContent = updateText(u);
-  row.querySelector("button").hidden = !steam;
+  const asked = u.state === "pending" && watching?.only && watching.id === g.id;
+  row.querySelector("span").textContent = asked ? T.checkingGame : updateText(u);
+  // Before it starts, the button updates without playing. Then it leads to Steam, to pause or cancel.
+  const only = u.state === "pending" && onWindows, b = row.querySelector("button"), says = only ? T.onlyUpdate : T.downloads;
+  b.hidden = !steam;
+  b.dataset.act = only ? "onlyUpdate" : "downloads";
+  b.disabled = asked;
+  if (b.textContent !== says) b.textContent = says;
   paintBar(row, u);
 }
 function paintBar(e, u) {

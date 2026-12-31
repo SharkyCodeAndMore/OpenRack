@@ -47,7 +47,13 @@ pub async fn install_update(app: AppHandle, progress: Channel<u64>) -> Result<()
         .map_err(|e| e.to_string())?;
     // Installing ends the program at once, so the usual save on exit does not happen.
     let _ = app.save_window_state(StateFlags::SIZE | StateFlags::POSITION | StateFlags::MAXIMIZED);
-    update.install(bytes).map_err(|e| e.to_string())
+    // It is opened again with the same arguments, which can say to stay hidden.
+    let mark = crate::updated_mark(&app)?;
+    let _ = std::fs::write(&mark, "");
+    update.install(bytes).map_err(|e| {
+        let _ = std::fs::remove_file(mark);
+        e.to_string()
+    })
 }
 
 #[cfg(not(windows))]

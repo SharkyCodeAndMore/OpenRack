@@ -14,6 +14,8 @@ mod lock;
 mod open;
 mod themes;
 #[cfg(windows)]
+mod startup;
+#[cfg(windows)]
 mod tray;
 mod update;
 
@@ -134,10 +136,33 @@ async fn find_art(app: AppHandle, state: State<'_, Games>, id: String) -> Res<Ga
 }
 
 /// Uses a picture as the cover or the background, or goes back to the original when there is no path.
-#[tauri::command]
+/// Away from the window, like everything that can wait for a disk or another program.
+#[tauri::command(async)]
 fn set_cover(app: AppHandle, state: State<'_, Games>, id: String, background: bool, path: Option<PathBuf>, label: String) -> Res<()> {
     let g = find(&state, &id)?;
-    art::set_custom(&folders(&app)?.covers, &id, background, path.as_deref(), &g.name, &label).map_err(err)
+    let f = folders(&app)?;
+    let done = art::set_custom(&f.covers, &id, background, path.as_deref(), &g.name, &label).map_err(err);
+    let small = small_file(&f);
+    if path.is_some_and(|p| p == small) {
+        let _ = std::fs::remove_file(small);
+    }
+    done
+}
+
+fn small_file(f: &Folders) -> PathBuf {
+    f.art.with_file_name("smaller.webp")
+}
+
+/// Keeps for `set_cover` a picture that the window made smaller, and says where.
+#[tauri::command(async)]
+fn keep_smaller(app: AppHandle, request: tauri::ipc::Request<'_>) -> Res<PathBuf> {
+    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else { return Err("not a picture".into()) };
+    if !bytes.starts_with(b"RIFF") {
+        return Err("not a picture".into());
+    }
+    let p = small_file(&folders(&app)?);
+    std::fs::create_dir_all(p.parent().unwrap()).and_then(|_| std::fs::write(&p, bytes)).map_err(err)?;
+    Ok(p)
 }
 
 /// Shows where OpenRack keeps the pictures chosen for a game: its cover, its background or both.
@@ -228,6 +253,31 @@ async fn updates() -> Res<std::collections::HashMap<String, openrack_scan::Updat
     Ok(Default::default())
 }
 
+/// Asks Steam to update a game without opening it. Steam has no request only for that, but checking
+/// the files goes first in its queue and brings the game up to date.
+#[tauri::command]
+async fn update_game(state: State<'_, Games>, id: String, close: bool) -> Res<()> {
+    let g = find(&state, &id)?;
+    #[cfg(windows)]
+    return tauri::async_runtime::spawn_blocking(move || {
+        let ours = !direct::launcher_running(&g);
+        // First the watcher, to be ready when the window comes up. With Steam already in sight, it stays as it is.
+        if !after::steam_in_sight() {
+            after::watch_update(&g, ours && close);
+        }
+        open::update(&g.id)?;
+        Ok(())
+    })
+    .await
+    .map_err(err)?
+    .map_err(|e: std::io::Error| err(e));
+    #[cfg(not(windows))]
+    {
+        let _ = (g, close);
+        Err("not available".into())
+    }
+}
+
 /// Achievements unlocked and in total, as they are now.
 #[tauri::command]
 async fn achievements(state: State<'_, Games>, id: String) -> Res<Option<(u32, u32)>> {
@@ -239,13 +289,13 @@ async fn achievements(state: State<'_, Games>, id: String) -> Res<Option<(u32, u
 }
 
 /// Steam's own list of downloads, to pause or cancel there.
-#[tauri::command]
+#[tauri::command(async)]
 fn open_downloads() -> Res<()> {
     open::launch(&Launch::Uri("steam://open/downloads".into())).map_err(err)
 }
 
 /// The launchers that can be opened on their own.
-#[tauri::command]
+#[tauri::command(async)]
 fn launchers() -> Vec<&'static str> {
     #[cfg(windows)]
     return ["steam", "epic", "xbox", "riot", "battlenet", "ea", "ubisoft", "gog", "rockstar"].into_iter().filter(|s| openrack_scan::windows::launcher(s).is_some()).collect();
@@ -354,7 +404,64 @@ fn save_config(app: AppHandle, config: serde_json::Value) -> Res<()> {
 }
 
 #[cfg(windows)]
-use tray::{quit, step_aside, tray};
+use tray::{asked, come_back, is_quiet, quit, rest, step_aside, tray};
+
+/// Whether Windows opens OpenRack when it starts.
+#[tauri::command]
+fn startup(app: AppHandle) -> bool {
+    #[cfg(windows)]
+    return startup::is_on(&app.package_info().name);
+    #[cfg(not(windows))]
+    drop(app);
+    #[cfg(not(windows))]
+    false
+}
+
+#[tauri::command]
+fn set_startup(app: AppHandle, on: bool) -> Res<()> {
+    #[cfg(windows)]
+    return startup::set(&app.package_info().name, on).map_err(err);
+    #[cfg(not(windows))]
+    Err(format!("not available: {} {on}", app.package_info().name))
+}
+
+/// Left by an update, so OpenRack comes back in sight even if Windows had opened it hidden.
+#[cfg(windows)]
+fn updated_mark(app: &AppHandle) -> Res<PathBuf> {
+    Ok(folders(app)?.config.with_file_name(".updated"))
+}
+
+/// Opened by Windows, and the person wants only the icon.
+#[cfg(windows)]
+fn starts_hidden(app: &AppHandle) -> bool {
+    let updated = updated_mark(app).is_ok_and(|p| std::fs::remove_file(p).is_ok());
+    if updated || !std::env::args().any(|a| a == startup::FLAG) {
+        return false;
+    }
+    let text = folders(app).ok().and_then(|f| std::fs::read_to_string(f.config).ok()).unwrap_or_default();
+    let v: serde_json::Value = serde_json::from_str(&text).unwrap_or_default();
+    v["startHidden"].as_bool().unwrap_or(true) && v["tray"].as_bool().unwrap_or(true)
+}
+
+#[cfg(not(windows))]
+#[tauri::command]
+fn asked() -> Option<String> {
+    None
+}
+
+#[cfg(not(windows))]
+#[tauri::command]
+fn is_quiet() -> bool {
+    false
+}
+
+#[cfg(not(windows))]
+#[tauri::command]
+fn rest() {}
+
+#[cfg(not(windows))]
+#[tauri::command]
+fn come_back() {}
 
 #[cfg(not(windows))]
 #[tauri::command]
@@ -377,14 +484,16 @@ fn main() {
     }
     use tauri_plugin_window_state::StateFlags;
     let mut context = tauri::generate_context!();
-    context.config_mut().identifier = home::identifier(&context.config().identifier);
+    context.config_mut().identifier = home::identifier(&context.config().identifier, &context.package_info().name);
     let builder = tauri::Builder::default();
     #[cfg(windows)]
     let builder = builder.plugin(tauri_plugin_updater::Builder::new().build()).manage(update::Found::default()).manage(tray::Stay::default()).manage(back::Last::default()).on_window_event(tray::on_window_event);
     builder
-        .plugin(tauri_plugin_single_instance::init(|app, _, _| {
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _| {
             #[cfg(windows)]
-            tray::bring(app);
+            if !_args.iter().any(|a| a == startup::FLAG) {
+                tray::bring(app);
+            }
             #[cfg(not(windows))]
             if let Some(w) = app.get_webview_window("main") {
                 let _ = w.unminimize();
@@ -396,12 +505,20 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .manage(Games::default())
         .setup(|app| {
+            #[cfg(windows)]
+            if starts_hidden(app.handle()) {
+                tray::set_quiet(app.handle());
+            }
             themes::watch(app.handle().clone());
             Ok(())
         })
         .on_page_load(|w, p| {
             // Shown once the page is there, to avoid a blank flash.
             if p.event() == tauri::webview::PageLoadEvent::Finished {
+                #[cfg(windows)]
+                if is_quiet(w.app_handle().clone()) {
+                    return;
+                }
                 let _ = w.window().show();
                 #[cfg(windows)]
                 tray::raise(&w.window());
@@ -409,7 +526,7 @@ fn main() {
                 let _ = w.window().set_focus();
             }
         })
-        .invoke_handler(tauri::generate_handler![games, find_art, set_cover, show_picture, launch, launchers, open_launcher, updates, achievements, open_downloads, open_folder, load_config, save_config, has_password, check_password, change_password, forgot_password, reset_password, tray, quit, step_aside, themes::themes, themes::install_theme, themes::share_theme, themes::open_themes, themes::picture, themes::pick_picture, themes::save_picture, themes::set_mine, update::check_update, update::install_update])
+        .invoke_handler(tauri::generate_handler![games, find_art, set_cover, keep_smaller, show_picture, launch, launchers, open_launcher, updates, update_game, achievements, open_downloads, open_folder, load_config, save_config, has_password, check_password, change_password, forgot_password, reset_password, tray, quit, step_aside, asked, is_quiet, rest, come_back, startup, set_startup, themes::themes, themes::install_theme, themes::share_theme, themes::open_themes, themes::picture, themes::pick_picture, themes::save_picture, themes::set_mine, update::check_update, update::install_update])
         .build(context)
         .expect("OpenRack could not start")
         .run(|_app, _event| {

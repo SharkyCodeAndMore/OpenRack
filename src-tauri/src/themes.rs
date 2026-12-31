@@ -616,7 +616,9 @@ mod tests {
         share(&to, None).unwrap();
         share(&to, None).unwrap();
         assert!(!to.join("active.json").exists());
-        assert!(!std::fs::read_dir(&to).unwrap().any(|e| e.unwrap().path().extension().is_some_and(|x| x == "tmp")));
+        // Windows can go on listing for a moment a file that is already gone.
+        let left = || std::fs::read_dir(&to).unwrap().flatten().any(|e| e.path().extension().is_some_and(|x| x == "tmp"));
+        assert!((0..20).any(|_| !left() || { std::thread::sleep(std::time::Duration::from_millis(50)); false }));
         let _ = std::fs::remove_dir_all(from);
         let _ = std::fs::remove_dir_all(to.parent().unwrap());
     }

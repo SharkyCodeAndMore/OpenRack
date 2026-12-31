@@ -1,17 +1,19 @@
 //! Keeps launchers out of the way. Steam, when OpenRack was the one that opened it: hides the minimized
-//! window that it leaves on the taskbar and, if wanted, closes Steam when the game ends. Riot: the person
+//! window that it leaves on the taskbar and, if wanted, closes Steam when the game or its update ends. Riot: the person
 //! has to press Play in its client, so it is hidden only once the game has started.
 //!
 //! It runs as a second, windowless copy of the program, so it works even if OpenRack is closed
 //! while playing. It ends by itself.
 
 use crate::direct::win;
-use openrack_scan::{dir_key, windows::{steam_game_running, steam_program}, Game};
+use openrack_scan::{dir_key, windows::{steam_game_running, steam_program, updates}, Game, UpdateState};
 use std::path::Path;
 use std::time::{Duration, Instant};
 
 const FLAG: &str = "--steam-in-background";
 const CLOSE: &str = "close";
+const UPDATE: &str = "--steam-update-in-background";
+const STEAM: [&str; 2] = ["steam.exe", "steamwebhelper.exe"];
 const RIOT: &str = "--riot-in-background";
 const RIOT_CLIENT: &str = "riot client.exe";
 /// Teamfight Tactics opens the League of Legends client.
@@ -20,6 +22,14 @@ const RIOT_GAMES: [&str; 2] = ["valorant.exe", "leagueclient.exe"];
 pub fn watch(g: &Game, close: bool) {
     if let (Some(dir), Ok(me)) = (&g.dir, std::env::current_exe()) {
         let _ = std::process::Command::new(me).arg(FLAG).arg(dir).args(close.then_some(CLOSE)).spawn();
+    }
+}
+
+/// The same while a game is only updated. Asked for it, Steam brings its main window up, even when it was already
+/// open in the background. `close` only when OpenRack was the one that opened Steam.
+pub fn watch_update(g: &Game, close: bool) {
+    if let Ok(me) = std::env::current_exe() {
+        let _ = std::process::Command::new(me).arg(UPDATE).arg(&g.id).args(close.then_some(CLOSE)).spawn();
     }
 }
 
@@ -32,18 +42,33 @@ pub fn watch_riot() {
 /// True when this copy was started only to wait, and has finished.
 pub fn handled() -> bool {
     let mut args = std::env::args_os().skip(1);
+    let mut update = false;
     match args.next() {
         Some(a) if a == FLAG => {}
+        Some(a) if a == UPDATE => update = true,
         Some(a) if a == RIOT => {
             riot();
             return true;
         }
         _ => return false,
     }
-    if let Some(dir) = args.next() {
-        let hiding = std::thread::spawn(hide_at_start);
+    if let Some(what) = args.next() {
+        let hiding = std::thread::spawn(if update { hide_main_window } else { hide_at_start });
         if args.next().is_some_and(|a| a == CLOSE) {
-            wait(Path::new(&dir));
+            if update {
+                let id = what.to_string_lossy();
+                wait(|w, _| {
+                    let now = updates(true).into_iter().find(|(i, _)| *i == id).map(|(_, u)| u.state);
+                    // Already done, even if it was too quick to be seen.
+                    w.played |= now.is_none();
+                    now == Some(UpdateState::Running) || steam_game_running()
+                });
+            } else {
+                let dir = Path::new(&what);
+                let (inside, names) = (format!("{}/", dir_key(dir)), crate::back::programs_in(dir));
+                // Steam says when any of its games is running; the folder covers the ones it misses.
+                wait(|_, all| steam_game_running() || all.iter().any(|p| names.contains(&p.name) && win::path(p.id).is_some_and(|x| dir_key(&x).starts_with(&inside))));
+            }
         } else {
             let _ = hiding.join();
         }
@@ -90,10 +115,28 @@ impl Watch {
 /// Started with `-silent`, Steam still leaves its main window minimized, with a button on the taskbar.
 /// Only the first minute, so that a window the person minimizes later stays where they left it.
 fn hide_at_start() {
-    let start = Instant::now();
+    let (start, mut others) = (Instant::now(), Default::default());
     while start.elapsed() < Duration::from_secs(60) {
-        win::hide_minimized(&["steam.exe", "steamwebhelper.exe"]);
+        win::hide_minimized(&STEAM, &mut others);
         std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+/// Whether Steam's main window is in sight. The one to sign in has another title.
+pub fn steam_in_sight() -> bool {
+    !win::titled(&STEAM, "Steam").is_empty()
+}
+
+/// Hides the main window that Steam brings up for an update. It comes back when the person opens Steam.
+fn hide_main_window() {
+    let (start, mut hidden) = (Instant::now(), None::<Instant>);
+    // After the first time only a moment more, so it never fights with someone who opens Steam.
+    while hidden.map_or(start.elapsed() < Duration::from_secs(60), |h| h.elapsed() < Duration::from_secs(2)) {
+        for w in win::titled(&STEAM, "Steam") {
+            win::hide(w);
+            hidden.get_or_insert_with(Instant::now);
+        }
+        std::thread::sleep(Duration::from_millis(10));
     }
 }
 
@@ -134,14 +177,14 @@ impl RiotWatch {
 }
 
 fn riot() {
-    let (start, mut w) = (Instant::now(), RiotWatch::default());
+    let (start, mut w, mut others) = (Instant::now(), RiotWatch::default(), Default::default());
     loop {
         let all = win::processes();
         let on = |n: &str| all.iter().any(|p| p.name == n);
         let pause = match w.step(start.elapsed(), on(RIOT_CLIENT), RIOT_GAMES.iter().any(|g| on(g))) {
             Riot::Wait => 500,
             Riot::Hide => {
-                win::hide_minimized(&[RIOT_CLIENT]);
+                win::hide_minimized(&[RIOT_CLIENT], &mut others);
                 150
             }
             Riot::Leave => return,
@@ -150,16 +193,14 @@ fn riot() {
     }
 }
 
-fn wait(dir: &Path) {
-    let inside = format!("{}/", dir_key(dir));
-    let names = crate::back::programs_in(dir);
+/// Waits while Steam is `busy`, and then closes it.
+fn wait(busy: impl Fn(&mut Watch, &[win::Process]) -> bool) {
     let (start, mut w) = (Instant::now(), Watch::default());
     loop {
         std::thread::sleep(Duration::from_secs(3));
         let all = win::processes();
         let steam = all.iter().any(|p| p.name == "steam.exe");
-        // Steam says when any of its games is running; the folder covers the ones it misses.
-        let playing = steam_game_running() || all.iter().any(|p| names.contains(&p.name) && win::path(p.id).is_some_and(|x| dir_key(&x).starts_with(&inside)));
+        let playing = busy(&mut w, &all);
         match w.step(start.elapsed(), steam, playing) {
             Step::Wait => {}
             Step::Leave => return,
@@ -212,6 +253,13 @@ mod tests {
         assert_eq!(run(&[(5, true, false), (9, false, false)]), Riot::Leave);
         assert_eq!(run(&[(61, false, false)]), Riot::Leave);
         assert_eq!(run(&[(5, true, false), (1801, true, false)]), Riot::Leave);
+    }
+
+    #[test]
+    fn closes_after_an_update_too_quick_to_see() {
+        let mut w = Watch { played: true, ..Default::default() };
+        assert_eq!(w.step(Duration::from_secs(9), true, false), Step::Wait);
+        assert_eq!(w.step(Duration::from_secs(24), true, false), Step::Close);
     }
 
     #[test]

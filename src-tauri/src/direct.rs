@@ -98,6 +98,7 @@ pub fn attempt(g: &Game, exe: &Path) -> Outcome {
 
 pub mod win {
     use std::path::PathBuf;
+    use std::collections::HashSet;
     use windows_sys::Win32::Foundation::{CloseHandle, HWND, INVALID_HANDLE_VALUE};
     use windows_sys::Win32::System::{Diagnostics::ToolHelp::*, Threading::*};
     use windows_sys::Win32::UI::WindowsAndMessaging::*;
@@ -165,17 +166,53 @@ pub mod win {
         1
     }
 
+    /// The windows in sight of these programs with exactly this title.
+    pub fn titled(programs: &[&str], title: &str) -> Vec<HWND> {
+        let title: Vec<u16> = title.encode_utf16().collect();
+        let mut s = (title, Vec::<(HWND, u32)>::new());
+        unsafe { EnumWindows(Some(with_title), &mut s as *mut (Vec<u16>, Vec<(HWND, u32)>) as isize) };
+        if s.1.is_empty() {
+            return Vec::new();
+        }
+        let ids: Vec<u32> = processes().into_iter().filter(|p| programs.contains(&p.name.as_str())).map(|p| p.id).collect();
+        s.1.into_iter().filter(|(_, id)| ids.contains(id)).map(|(w, _)| w).collect()
+    }
+
+    unsafe extern "system" fn with_title(w: HWND, data: isize) -> i32 {
+        let s = &mut *(data as *mut (Vec<u16>, Vec<(HWND, u32)>));
+        if IsWindowVisible(w) != 0 && IsIconic(w) == 0 {
+            let mut text = [0u16; 64];
+            let n = GetWindowTextW(w, text.as_mut_ptr(), text.len() as i32).max(0) as usize;
+            if text[..n] == s.0[..] {
+                let mut id = 0;
+                GetWindowThreadProcessId(w, &mut id);
+                s.1.push((w, id));
+            }
+        }
+        1
+    }
+
+    pub fn hide(w: HWND) {
+        unsafe { ShowWindow(w, SW_HIDE) };
+    }
+
     /// Hides the minimized windows of these programs. They come back when the program shows them again.
     /// Goes by the system's list of processes, so it never opens a process, not even to read its name.
-    pub fn hide_minimized(programs: &[&str]) {
+    /// `others` keeps the windows already known to be from other programs: that list is slow to get, and this runs often.
+    pub fn hide_minimized(programs: &[&str], others: &mut HashSet<(isize, u32)>) {
         let mut found: Vec<(HWND, u32)> = Vec::new();
         unsafe { EnumWindows(Some(minimized), &mut found as *mut Vec<(HWND, u32)> as isize) };
+        found.retain(|(w, id)| !others.contains(&(*w as isize, *id)));
         if found.is_empty() {
             return;
         }
         let ids: Vec<u32> = processes().into_iter().filter(|p| programs.contains(&p.name.as_str())).map(|p| p.id).collect();
-        for (w, _) in found.into_iter().filter(|(_, id)| ids.contains(id)) {
-            unsafe { ShowWindow(w, SW_HIDE) };
+        for (w, id) in found {
+            if ids.contains(&id) {
+                hide(w);
+            } else {
+                others.insert((w as isize, id));
+            }
         }
     }
 

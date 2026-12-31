@@ -1,25 +1,19 @@
 //! OpenRack's folders are called OpenRack, and not like the long identifier that the installer uses.
 
-/// The name that the folders get, from the identifier. Another build, such as a test, has its own.
-fn name(identifier: &str) -> Option<String> {
-    let (_, build) = identifier.rsplit_once("openrack")?;
-    Some(format!("OpenRack{}", build.replace('.', "-")))
-}
-
-/// The identifier to run with, which names the folders. The first time, it moves what an earlier version
+/// The identifier to run with, which names the folders: the name of the product, so a test build has its own,
+/// and the same that the uninstaller uses. The first time, it moves what an earlier version
 /// left in the old ones. If that is not possible, everything goes on in the old ones until next time.
-pub fn identifier(old: &str) -> String {
-    let Some(new) = name(old) else { return old.into() };
+pub fn identifier(old: &str, new: &str) -> String {
     #[cfg(windows)]
     {
         let folder = |v: &str| std::env::var_os(v).map(std::path::PathBuf::from);
         if let (Some(data), Some(cache)) = (folder("APPDATA"), folder("LOCALAPPDATA")) {
-            if !settle(&data, &cache, old, &new, alone) {
+            if !settle(&data, &cache, old, new, alone) {
                 return old.into();
             }
         }
     }
-    new
+    new.into()
 }
 
 /// Whether no other copy of this program is running, which could be using the old folders.
@@ -56,13 +50,6 @@ mod tests {
     use std::fs;
 
     const OLD: &str = "io.github.sharkycodeandmore.openrack";
-
-    #[test]
-    fn names() {
-        assert_eq!(name(OLD).as_deref(), Some("OpenRack"));
-        assert_eq!(name(&format!("{OLD}.prueba")).as_deref(), Some("OpenRack-prueba"));
-        assert_eq!(name("something.else"), None);
-    }
 
     #[test]
     fn moves_everything_once() {

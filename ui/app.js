@@ -10,11 +10,13 @@ const NAMES = { steam: "Steam", epic: "Epic Games", xbox: "Xbox", riot: "Riot Ga
 
 // Themes added by the person, and the one shared by the three apps, if any.
 let installed = [], shared = null, mine = {}, keeping = 0;
-let cfg = { theme: "vitrina", lang: "", sort: "launcher", size: 158, after: "hide", motion: true, online: true, updates: true, favorites: [], hidden: [], shown: [], shelves: {}, order: {}, played: {}, direct: {}, directFirst: false, closeSteam: true, tray: true, manual: [] };
+let cfg = { theme: "vitrina", lang: "", sort: "launcher", size: 158, after: "hide", motion: true, online: true, updates: true, favorites: [], hidden: [], shown: [], shelves: {}, order: {}, played: {}, direct: {}, directFirst: false, closeSteam: true, tray: true, startHidden: true, manual: [] };
 // Hidden games are shown only until they are hidden again or OpenRack closes, so this is not saved.
 let showHidden = false, locked = false;
 // The window is closed and OpenRack waits next to the clock.
 let tucked = false;
+// Whether Windows opens OpenRack when it starts. Windows keeps it, so it is asked there.
+let startup = false;
 const onWindows = navigator.userAgent.includes("Windows");
 let version = "";
 let games = [], launchers = [], tab = "all", current = null, T = TEXT.es, lastScan = 0, scanning = null;
@@ -41,6 +43,7 @@ function save() {
 }
 function flush() {
   clearTimeout(saving); saving = 0;
+  putTray();
   return invoke("save_config", { config: cfg }).catch(console.error);
 }
 let toastTimer;
@@ -138,17 +141,22 @@ async function keepNow() {
   try { await invoke("set_mine", { images: mine }); } catch (e) { console.error(e); toast(T.pictureFailed); }
   if (keeping === now) keeping = 0;
 }
-/** Makes the picture smaller before saving it: large ones would make OpenRack slow. */
+/** Large pictures would make OpenRack slow. Gives a smaller one, or null when it already is small, unless one is `always` wanted. */
+async function smaller(path, most, always) {
+  const all = await createImageBitmap(new Blob([await invoke("pick_picture", { path })])), k = Math.min(1, most / Math.max(all.width, all.height));
+  try {
+    if (k === 1 && !always) return null;
+    const c = new OffscreenCanvas(Math.max(1, Math.round(all.width * k)), Math.max(1, Math.round(all.height * k))), d = c.getContext("2d");
+    d.imageSmoothingQuality = "high"; d.drawImage(all, 0, 0, c.width, c.height);
+    return new Uint8Array(await (await c.convertToBlob({ type: "image/webp", quality: .9 })).arrayBuffer());
+  } finally { all.close(); }
+}
 async function choosePicture(slot) {
   const path = await dialog.open({ filters: [{ name: T.pictures, extensions: ["png", "jpg", "jpeg", "webp"] }] });
   if (!path) return;
   try {
-    const all = await createImageBitmap(new Blob([await invoke("pick_picture", { path })]));
-    const most = slot === "background" ? 2560 : 1600, k = Math.min(1, most / Math.max(all.width, all.height));
-    const c = new OffscreenCanvas(Math.max(1, Math.round(all.width * k)), Math.max(1, Math.round(all.height * k))), d = c.getContext("2d");
-    d.imageSmoothingQuality = "high"; d.drawImage(all, 0, 0, c.width, c.height); all.close();
-    const small = await c.convertToBlob({ type: "image/webp", quality: .88 });
-    const file = await invoke("save_picture", new Uint8Array(await small.arrayBuffer()), { headers: { slot } });
+    const small = await smaller(path, slot === "background" ? 2560 : 1600, true);
+    const file = await invoke("save_picture", small, { headers: { slot } });
     mine = { ...mine, [slot]: { ...(slot === "background" ? { dim: .6, blur: 0 } : { side: "right", size: .8, opacity: 1 }), ...mine[slot], file } };
   } catch (e) { console.error(e); return toast(T.badCover); }
   // Saved first: the picture is read from what is saved.
@@ -230,8 +238,10 @@ function sections() {
   // Hidden games, while they are shown, stand on a shelf of their own and on no other.
   const here = tab === "all" ? seen : seen.filter(g => g.source === tab);
   const secret = arrange("hidden", here.filter(isHidden)), pool = here.filter(g => !isHidden(g));
-  const out = [[T.hiddenGames, secret, "hidden"]];
-  const rest = secret.length ? tab === "all" ? T.all : sourceName(tab) : null;
+  // First what needs an update, whatever the order. These games are also in their own places.
+  const late = pool.filter(updateOf).sort(byName);
+  const out = [[T.hiddenGames, secret, "hidden"], [T.toUpdate, late]];
+  const rest = secret.length || late.length ? tab === "all" ? T.all : sourceName(tab) : null;
   if (cfg.sort === "az") return [...out, [rest, pool.sort(byName)]];
   if (cfg.sort === "recent") return [...out, [rest, pool.sort(byLast)]];
   if (tab !== "all") return [...out, [sourceName(tab), arrange(tab, pool, byLast), tab]];
@@ -271,9 +281,10 @@ function render(enter) {
 }
 /** The light or shadow below each board: one strip per row. */
 function glow() {
-  for (const row of document.querySelectorAll("#wall .row")) {
-    row.querySelectorAll(".glow").forEach(g => g.remove());
-    const tops = new Set([...row.children].map(c => c.offsetTop));
+  document.querySelectorAll("#wall .glow").forEach(g => g.remove());
+  // All measured first: drawing in between would make the page place everything again for each shelf.
+  const rows = [...document.querySelectorAll("#wall .row")].map(row => [row, new Set([...row.children].map(c => c.offsetTop))]);
+  for (const [row, tops] of rows) {
     for (const y of tops) {
       const g = document.createElement("li");
       g.className = "glow"; g.ariaHidden = "true";
@@ -288,9 +299,12 @@ function scan(loud) {
   if (scanning) return scanning;
   return scanning = (async () => {
     try {
-      const [found, there] = await Promise.all([invoke("games", { labels: [T.coverFile, T.wideFile] }), invoke("launchers").catch(() => null)]);
+      const [found, there, now] = await Promise.all([invoke("games", { labels: [T.coverFile, T.wideFile] }), invoke("launchers").catch(() => null), invoke("updates").catch(() => null)]);
+      // Known before the first drawing, so the shelves do not move afterwards.
+      if (!lastScan) updates = now || {};
       const first = !lastScan, changed = JSON.stringify([found, there || []]) !== JSON.stringify([games, launchers]);
       games = found; launchers = there || []; lastScan = Date.now();
+      putTray();
       if (first || changed) render(first);
       if (loud) toast(T.scanned(games.length));
       covers();
@@ -320,12 +334,15 @@ async function covers() {
 
 /* Actions */
 async function play(g) {
+  // Chosen in the icon with the window away: it stays away, unless there is something to tell.
+  const quiet = tucked;
   try {
     // Waiting for the answer can take some seconds; the message and minimizing do not wait.
-    const opening = invoke("launch", { id: g.id, direct: cfg.directFirst && cfg.direct[g.id] !== false, close: cfg.closeSteam, back: afterOpening() === "hide" });
+    const opening = invoke("launch", { id: g.id, direct: cfg.directFirst && cfg.direct[g.id] !== false, close: cfg.closeSteam, back: afterOpening() === "hide" && !quiet });
     // Steam updates a game before opening it: OpenRack waits to show that.
     const first = g.source === "steam" && updateOf(g);
-    const aside = ["hide", "minimize"].includes(cfg.after) && !first;
+    const aside = ["hide", "minimize"].includes(cfg.after) && !first && !quiet;
+    if (first && quiet) invoke("come_back");
     toast(first ? T.updatingFirst(g.name) : T.opening(g.name));
     const early = aside && setTimeout(stepAside, 700);
     let alone;
@@ -336,7 +353,16 @@ async function play(g) {
     if (first) watchUpdate(g);
     else if (cfg.after === "close") setTimeout(() => invoke("quit"), 700);
     setTimeout(() => current ? openDetail(current, true) : render(), 1200);
-  } catch (e) { console.error(e); toast(T.failed(g.name)); }
+  } catch (e) { console.error(e); if (quiet) invoke("come_back"); toast(T.failed(g.name)); }
+}
+/** The game chosen in the menu of the icon, if any. */
+async function playAsked() {
+  const id = await invoke("asked").catch(() => null);
+  if (!id) return;
+  await scanning;
+  const g = find(id);
+  if (g) await play(g); else { invoke("come_back"); toast(T.gone); }
+  invoke("rest");
 }
 /** Only Windows has the icon to hide in. */
 const afterOpening = () => cfg.after === "hide" && !onWindows ? "minimize" : cfg.after;
@@ -353,7 +379,13 @@ async function changePicture(g, background, reset) {
     path = await dialog.open({ filters: [{ name: T.pictures, extensions: ["png", "jpg", "jpeg", "webp", "gif", "avif"] }] });
     if (!path) return;
   }
-  try { await invoke("set_cover", { id: g.id, background, path, label: background ? T.wideFile : T.coverFile }); } catch (e) { console.error(e); return toast(T.badCover); }
+  try {
+    // The other kinds can move, and stay as they are.
+    if (/\.(png|jpe?g|webp)$/i.test(path || "")) {
+      const small = await smaller(path, background ? 2560 : 1200).catch(() => null);
+      if (small) path = await invoke("keep_smaller", small);
+    }
+    await invoke("set_cover", { id: g.id, background, path, label: background ? T.wideFile : T.coverFile }); } catch (e) { console.error(e); return toast(T.badCover); }
   await rescan();
 }
 async function rescan() {
@@ -511,7 +543,7 @@ function closeDetail() {
   }).then(() => back?.querySelector(".face").style.removeProperty("view-transition-name"));
 }
 function act(name, g) {
-  ({ back: closeDetail, play: () => play(g), fav: () => setFavorite(g), folder: () => openFolder(g), pictures: () => pictures(g), previous: () => step(-1), next: () => step(1), downloads: () => invoke("open_downloads").catch(() => toast(T.failed("Steam"))), cover: () => changePicture(g, false), wide: () => changePicture(g, true), resetCover: () => changePicture(g, false, true), resetWide: () => changePicture(g, true, true), where: () => invoke("show_picture", { id: g.id }).catch(() => toast(T.noImage)), hide: () => setHidden(g), remove: () => removeManual(g), direct: () => setDirect(g), details: () => openDetail(g.id) })[name]();
+  ({ back: closeDetail, play: () => play(g), fav: () => setFavorite(g), folder: () => openFolder(g), pictures: () => pictures(g), previous: () => step(-1), next: () => step(1), onlyUpdate: () => onlyUpdate(g), downloads: () => invoke("open_downloads").catch(() => toast(T.failed("Steam"))), cover: () => changePicture(g, false), wide: () => changePicture(g, true), resetCover: () => changePicture(g, false, true), resetWide: () => changePicture(g, true, true), where: () => invoke("show_picture", { id: g.id }).catch(() => toast(T.noImage)), hide: () => setHidden(g), remove: () => removeManual(g), direct: () => setDirect(g), details: () => openDetail(g.id) })[name]();
 }
 
 /* Hidden games and their password */
@@ -587,9 +619,31 @@ function editPassword() {
 document.addEventListener("visibilitychange", () => { if (document.hidden && locked && showHidden) setShowHidden(false); });
 
 /* The icon next to the clock */
+let trayNow = "";
 function putTray() {
-  if (onWindows) invoke("tray", { on: cfg.tray, open: T.openApp, quit: T.quit }).catch(console.error);
+  if (!onWindows) return;
+  // Until the games are found, the menu keeps the ones it had.
+  const now = { on: cfg.tray, open: T.openApp, quit: T.quit, games: games.length ? trayGames() : null }, text = JSON.stringify(now);
+  if (text === trayNow) return;
+  trayNow = text;
+  invoke("tray", now).catch(console.error);
 }
+/** The first favorite on its shelf and the last four played. Hidden games are never here, not even while they are shown. */
+function trayGames() {
+  const seen = games.filter(g => !isHidden(g)), pair = g => [g.id, g.name];
+  const first = arrange("favorites", seen.filter(g => has(cfg.favorites, g.id))).slice(0, 1);
+  const last = seen.filter(g => g !== first[0] && lastOf(g)).sort(byLast).slice(0, 4);
+  return [{ title: T.favorite, games: first.map(pair) }, { title: T.recent, games: last.map(pair) }].filter(s => s.games.length);
+}
+async function setStartup(on) {
+  try { await invoke("set_startup", { on }); } catch (e) { console.error(e); toast(T.startupFailed); }
+  await askStartup();
+  if ($("#pop").className !== "set" || $("#pop").hidden) return;
+  $("#pop").innerHTML = settingsHtml();
+  $("#pop [data-startup]").focus();
+}
+/** It can also be changed in Windows. */
+async function askStartup() { if (onWindows) startup = !!await invoke("startup").catch(() => false); }
 /** The window went to the icon, or came back from it. */
 async function onTucked(on) {
   tucked = on;
@@ -703,17 +757,20 @@ function settingsHtml() {
   return row(T.language, pick("lang", [["", T.system], ["es", "Español"], ["en", "English"], ["fr", "Français"]]))
     + row(T.caseSize, `<input type="range" data-k="size" min="110" max="230" step="6" value="${cfg.size}">`)
     + row(T.after, pick("after", [...(onWindows ? [["hide", T.hideIt]] : []), ["minimize", T.minimizeIt], ["close", T.closeIt], ["none", T.nothing]]))
-    + (onWindows ? row(T.noLauncher, sw("directFirst"), T.noLauncherNote) + row(T.closeSteam, sw("closeSteam"), T.closeSteamNote) + row(T.tray, sw("tray"), T.trayNote) : "")
+    + (onWindows ? row(T.noLauncher, sw("directFirst"), T.noLauncherNote) + row(T.closeSteam, sw("closeSteam"), T.closeSteamNote) + row(T.tray, sw("tray"), T.trayNote)
+      + row(T.startup, `<input type="checkbox" class="sw" data-startup${startup ? " checked" : ""}>`) + (startup ? row(T.startHidden, `<input type="checkbox" class="sw" data-k="startHidden"${cfg.tray && cfg.startHidden ? " checked" : ""}${cfg.tray ? "" : " disabled"}>`, cfg.tray ? T.startHiddenNote : T.needsTray(T.tray)) : "") : "")
     + row(T.motion, sw("motion")) + row(T.online, sw("online"), T.onlineNote) + (onWindows ? row(T.updates, sw("updates"), T.updatesNote(version)) : "") + (locked || showHidden || games.some(isHidden) ? row(T.hiddenGames, `<button class="btn sm" data-do="hidden">${showHidden ? T.hide : T.reveal}</button>`, T.hiddenNote) : "")
     + row(T.password, `<button class="btn sm" data-do="password">${locked ? T.change : T.set}</button>`, T.passwordNote)
     + `<div class="acts"><button class="btn" data-do="add">${icon("add")}${T.addGame}</button><button class="btn" data-do="rescan">${icon("refresh")}${T.rescan}</button>${onWindows ? `<button class="btn" data-do="update">${icon("download")}${T.checkNow}</button>` : ""}</div>`;
 }
 function changed(e) {
   const k = e.target.dataset.k;
+  if ("startup" in e.target.dataset) return setStartup(e.target.checked);
   if (!k) return;
   cfg[k] = e.target.type === "checkbox" ? e.target.checked : k === "size" ? +e.target.value : e.target.value;
   save(); applyLook();
   if (k === "lang" || k === "tray") putTray();
+  if (k === "tray" && startup) $("#pop").innerHTML = settingsHtml();
   if (k === "lang") { $("#pop").innerHTML = settingsHtml(); if (!$("#update").hidden) updateBar(); }
   if (k === "updates" && cfg.updates) checkUpdate();
   if (k === "online") covers();
@@ -896,9 +953,14 @@ addEventListener("focus", () => { if (lastScan && Date.now() - lastScan > 15000)
   [locked] = await Promise.all([invoke("has_password").catch(() => true), loadThemes()]);
   window.__TAURI__.event?.listen("themes", themesChanged);
   window.__TAURI__.event?.listen("tucked", e => onTucked(e.payload));
+  window.__TAURI__.event?.listen("asked", playAsked);
+  tucked = !!await invoke("is_quiet").catch(() => false);
+  askStartup();
   paintScene();
   delete cfg.noLauncher; // before 0.3.3, when going without the launcher was the default
   applyLook(); putTray(); render(); await scan();
+  await playAsked();
+  if (tucked) invoke("rest");
   version = await window.__TAURI__.app?.getVersion().catch(() => "") || "";
   if (onWindows && cfg.updates) checkUpdate();
 })();

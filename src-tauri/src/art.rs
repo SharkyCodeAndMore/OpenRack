@@ -125,6 +125,9 @@ pub fn set_custom(folder: &Path, id: &str, hero: bool, path: Option<&Path>, name
         if !["png", "jpg", "jpeg", "webp", "gif", "avif"].contains(&ext.as_str()) {
             return Err("not a picture".into());
         }
+        if std::fs::metadata(p)?.len() > 64 << 20 {
+            return Err("too large".into());
+        }
         std::fs::create_dir_all(folder)?;
         images.put(id, hero, p, name, label, &ext)?;
     } else if let Some(pair) = images.of.get_mut(id) {

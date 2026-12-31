@@ -19,10 +19,12 @@ It also had to be small. OpenRack uses the web engine that Windows already inclu
 - **Finds your games by itself.** Steam, Epic Games, Xbox, Riot, Battle.net, EA, Ubisoft, GOG, Rockstar, and games that come with their own launcher. Apps from the Microsoft Store show up when OpenRack knows them, as it does with OpenCapture. There is nothing to import and no account to connect. You can also add any program by hand.
 - **Keeps launcher windows away.** Steam and Epic start hidden, so you still have cloud saves, play time, achievements and online play.
 - **Takes you to the launcher when you want it.** A button next to each launcher's name opens it with its own window.
-- **Shows game updates.** With Steam, a mark tells you which games have an update and a bar shows how it goes. **Update and play** lets Steam do the work without its window. With Riot it only tells you, and its client does the rest. OpenRack reads what those launchers write on your disk, so it knows only what they already know.
+- **Shows game updates.** With Steam, a mark tells you which games have an update and a bar shows how it goes. Those games also wait together on a shelf at the top. **Update and play** lets Steam do the work without its window, and **Only update** does the same without opening the game. With Riot it only tells you, and its client does the rest. OpenRack reads what those launchers write on your disk, so it knows only what they already know.
 - **Shows your achievements.** For Steam games, how many you have unlocked. Steam already keeps that number on your disk, so there is nothing to sign in to.
 - **Cleans up after you.** When the game ends, OpenRack closes Steam, but only if OpenRack opened it and you are not using it.
 - **Steps aside while you play.** On Windows its window goes to the icon when a game opens, and comes back when the game ends. To notice, it only looks at the names of the programs that are running when a game has an anti-cheat. You can choose something else in Settings.
+- **Opens games from the icon.** Right-click the icon next to the clock for your first favorite and the last four games you played. Games you hid are never listed there.
+- **Can start with Windows.** Off by default. When you turn it on, OpenRack starts as just the icon, unless you prefer to see its window.
 - **Lets you arrange the shelf.** Drag a game to put it where you want within its launcher, or its shelf. Favorites, your own shelves, and your own cover and background for each game.
 - **Makes room for your pictures.** Put your own background behind the shelf, and a character next to it, over any theme.
 - **Takes more themes.** Install a `.opentheme` file, or [make your own](docs/themes.md). A theme is only colors and pictures, never code, and the same file is meant to work in OpenCapture and OpenClips too.
@@ -37,7 +39,7 @@ It also had to be small. OpenRack uses the web engine that Windows already inclu
 
 ## Install
 
-Download `OpenRack-Setup-0.8.3.exe` from the [releases page](https://github.com/SharkyCodeAndMore/OpenRack/releases) and run it. It installs only for your user and does not need administrator rights. It is an early version, so expect rough edges.
+Download `OpenRack-Setup-0.9.0.exe` from the [releases page](https://github.com/SharkyCodeAndMore/OpenRack/releases) and run it. It installs only for your user and does not need administrator rights. It is an early version, so expect rough edges.
 
 The installer is not signed, so Windows may show a warning the first time. An antivirus may also be wary of it for being new. If yours complains, please [open an issue](https://github.com/SharkyCodeAndMore/OpenRack/issues) and say which one it is.
 
